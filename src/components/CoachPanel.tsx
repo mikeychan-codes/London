@@ -1,11 +1,14 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { BookMoveEntry, Variation } from '../data/repertoire';
 import { EngineState, formatEval } from '../utils/stockfish';
 import {
   AlertTriangle,
   ArrowRight,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Cpu,
+  Dumbbell,
   Lightbulb,
   RotateCcw,
 } from 'lucide-react';
@@ -39,9 +42,11 @@ interface CoachPanelProps {
   onPlayUci: (uci: string) => void;
   onSetBotElo: (elo: number) => void;
   onStartPlayFromHere: () => void;
+  onStartDrillCurrent: () => void;
   onRestartDrill: () => void;
   onNextVariation: () => void;
   onRequestHint: () => void;
+  onOpenCatalog: () => void;
 }
 
 const ELO_PRESETS = [
@@ -51,6 +56,8 @@ const ELO_PRESETS = [
   { label: '2300', elo: 2300 },
   { label: 'Max', elo: 3000 },
 ];
+
+type PanelTab = 'coach' | 'moves' | 'engine';
 
 export const CoachPanel: React.FC<CoachPanelProps> = ({
   mode,
@@ -70,10 +77,15 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
   onPlayUci,
   onSetBotElo,
   onStartPlayFromHere,
+  onStartDrillCurrent,
   onRestartDrill,
   onNextVariation,
   onRequestHint,
+  onOpenCatalog,
 }) => {
+  const [activeTab, setActiveTab] = useState<PanelTab>('coach');
+  const [showPlans, setShowPlans] = useState<boolean>(false);
+
   const activeMove =
     (mode === 'learn' || mode === 'drill') && currentPly > 0
       ? variation.moves[currentPly - 1]
@@ -83,6 +95,10 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
     mode === 'learn' && currentPly < variation.moves.length
       ? variation.moves[currentPly]
       : null;
+
+  const totalPlies = variation.moves.length;
+  const learnComplete = mode === 'learn' && currentPly >= totalPlies;
+  const progressPct = totalPlies > 0 ? Math.round((Math.min(currentPly, totalPlies) / totalPlies) * 100) : 0;
 
   const movePairs: {
     moveNumber: number;
@@ -108,439 +124,556 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
       ? Math.round((drillStats.correct / (drillStats.correct + drillStats.mistakes)) * 100)
       : 100;
 
+  const topEval = formatEval(engineState.lines[0]);
+
   return (
-    <div className="flex h-full flex-col gap-4 overflow-y-auto">
-      {/* Primary Variation & Coaching Tile (Carbon Layer 01, 0px radius, flat) */}
-      <div className="bg-[var(--cds-layer-01)] p-4">
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              {/* Carbon Tag pill */}
-              <span className="rounded-[24px] bg-[var(--cds-tag-blue-bg)] px-2.5 py-0.5 cds-mono text-[11px] font-normal text-[var(--cds-tag-blue-text)]">
-                {variation.eco}
+    <div className="flex flex-col bg-[var(--cds-background)]">
+      {/* Compact Variation Header + Switcher */}
+      <div className="pb-4">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="rounded-[24px] bg-[var(--cds-tag-blue-bg)] px-2.5 py-0.5 cds-mono text-[11px] text-[var(--cds-tag-blue-text)]">
+              {variation.eco}
+            </span>
+            <span className="cds-caption text-[var(--cds-text-secondary)]">
+              {variation.difficulty}
+            </span>
+          </div>
+
+          <button
+            onClick={onOpenCatalog}
+            className="flex items-center gap-1.5 text-[13px] font-semibold tracking-[0.16px] text-[var(--cds-link-primary)] transition hover:text-[var(--cds-link-primary-hover)] hover:underline"
+          >
+            <span>Change variation</span>
+            <ChevronDown className="h-3.5 w-3.5" />
+          </button>
+        </div>
+
+        <h2 className="cds-display mt-2 text-[28px] leading-[1.18] text-[var(--cds-text-primary)] sm:text-[32px]">
+          {mode === 'explorer' ? 'Opening Explorer' : variation.name}
+        </h2>
+        <p className="mt-1 cds-body-short text-[var(--cds-text-secondary)]">
+          {mode === 'explorer'
+            ? 'Play any move on the board to see London book theory and Stockfish lines.'
+            : variation.subtitle}
+        </p>
+
+        {/* Subtle Carbon Progress Strip for Learn / Drill */}
+        {(mode === 'learn' || mode === 'drill') && (
+          <div className="mt-3">
+            <div className="mb-1 flex items-center justify-between cds-caption text-[var(--cds-text-secondary)]">
+              <span>
+                Move {Math.ceil(Math.min(currentPly, totalPlies) / 2)} of {Math.ceil(totalPlies / 2)}
               </span>
-              <span className="cds-caption uppercase text-[var(--cds-text-secondary)]">
-                {mode === 'learn' && 'Guided lesson'}
-                {mode === 'drill' && 'Interactive drill'}
-                {mode === 'explorer' && 'Repertoire explorer'}
-                {mode === 'play' && 'Spar vs Stockfish'}
-              </span>
+              <span className="cds-mono">{progressPct}%</span>
+            </div>
+            <div className="h-1 w-full bg-[var(--cds-layer-02)]">
+              <div
+                className="h-full bg-[#0f62fe] transition-all duration-300"
+                style={{ width: `${Math.max(2, progressPct)}%` }}
+              />
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Carbon Underline Panel Tabs: Coach | Moves | Stockfish */}
+      <div className="flex border-b border-[var(--cds-border-subtle)]">
+        <button
+          onClick={() => setActiveTab('coach')}
+          className={`relative h-10 px-4 text-[14px] tracking-[0.16px] transition ${
+            activeTab === 'coach'
+              ? 'font-semibold text-[var(--cds-text-primary)] after:absolute after:bottom-0 after:left-0 after:right-0 after:h-[2px] after:bg-[#0f62fe]'
+              : 'font-normal text-[var(--cds-text-secondary)] hover:text-[var(--cds-text-primary)]'
+          }`}
+        >
+          Coach
+        </button>
+        <button
+          onClick={() => setActiveTab('moves')}
+          className={`relative h-10 px-4 text-[14px] tracking-[0.16px] transition ${
+            activeTab === 'moves'
+              ? 'font-semibold text-[var(--cds-text-primary)] after:absolute after:bottom-0 after:left-0 after:right-0 after:h-[2px] after:bg-[#0f62fe]'
+              : 'font-normal text-[var(--cds-text-secondary)] hover:text-[var(--cds-text-primary)]'
+          }`}
+        >
+          Moves{' '}
+          <span className="ml-1 cds-mono text-[11px] text-[var(--cds-text-secondary)]">
+            {movesToDisplay.length}
+          </span>
+        </button>
+        <button
+          onClick={() => setActiveTab('engine')}
+          className={`relative flex h-10 items-center gap-1.5 px-4 text-[14px] tracking-[0.16px] transition ${
+            activeTab === 'engine'
+              ? 'font-semibold text-[var(--cds-text-primary)] after:absolute after:bottom-0 after:left-0 after:right-0 after:h-[2px] after:bg-[#0f62fe]'
+              : 'font-normal text-[var(--cds-text-secondary)] hover:text-[var(--cds-text-primary)]'
+          }`}
+        >
+          <span>Stockfish</span>
+          {engineEnabled && engineState.lines[0] && (
+            <span className="cds-mono text-[11px] text-[var(--cds-link-primary)]">
+              {topEval}
+            </span>
+          )}
+        </button>
+      </div>
+
+      {/* TAB 1: FOCUSED COACH */}
+      {activeTab === 'coach' && (
+        <div className="pt-4 space-y-4">
+          {/* LEARN MODE */}
+          {mode === 'learn' && (
+            <>
+              {/* Single Crystal-Clear Focus Card */}
+              <div className="bg-[var(--cds-layer-01)] p-5">
+                {activeMove ? (
+                  <>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-baseline gap-2">
+                        <span className="cds-mono text-[22px] font-semibold text-[var(--cds-link-primary)]">
+                          {Math.ceil(currentPly / 2)}.{currentPly % 2 === 1 ? '' : '..'} {activeMove.san}
+                        </span>
+                        <span className="cds-caption text-[var(--cds-text-secondary)]">
+                          {currentPly % 2 === 1 ? 'White’s move' : 'Black’s reply'}
+                        </span>
+                      </div>
+                      {activeMove.keyIdea && (
+                        <span className="rounded-[24px] bg-[var(--cds-tag-blue-bg)] px-2.5 py-1 text-[11px] text-[var(--cds-tag-blue-text)]">
+                          {activeMove.keyIdea}
+                        </span>
+                      )}
+                    </div>
+
+                    <p className="mt-3 text-[15px] leading-[1.55] text-[var(--cds-text-primary)]">
+                      {activeMove.comment}
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <div className="cds-caption font-semibold uppercase text-[var(--cds-link-primary)]">
+                      The Big Idea
+                    </div>
+                    <p className="mt-2 text-[15px] leading-[1.55] text-[var(--cds-text-primary)]">
+                      {variation.summary}
+                    </p>
+                  </>
+                )}
+
+                {/* Clear Primary Action */}
+                <div className="mt-5">
+                  {nextExpectedMove ? (
+                    <div className="space-y-2">
+                      <button
+                        onClick={() => onJumpToPly(currentPly + 1)}
+                        className="flex h-12 w-full items-center justify-between bg-[var(--cds-button-primary)] px-4 text-[14px] font-normal tracking-[0.16px] text-[#ffffff] transition hover:bg-[var(--cds-button-primary-hover)] active:bg-[var(--cds-button-primary-active)]"
+                      >
+                        <span>
+                          {currentPly === 0 ? 'Start lesson:' : 'Next move:'}{' '}
+                          <strong className="cds-mono font-semibold">{nextExpectedMove.san}</strong>
+                        </span>
+                        <ArrowRight className="h-4 w-4" />
+                      </button>
+                      <p className="cds-caption text-[var(--cds-text-secondary)]">
+                        Tip: You can also play <span className="cds-mono font-semibold">{nextExpectedMove.san}</span> directly on the board, or press <span className="cds-mono">Space</span>.
+                      </p>
+                    </div>
+                  ) : learnComplete ? (
+                    <div className="space-y-2">
+                      <div className="flex items-center gap-2 text-[14px] font-semibold text-[var(--cds-support-success)]">
+                        <CheckCircle2 className="h-4 w-4" />
+                        Line complete — ready to lock it into memory?
+                      </div>
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        <button
+                          onClick={onStartDrillCurrent}
+                          className="flex h-12 items-center justify-between bg-[var(--cds-button-primary)] px-4 text-[14px] text-[#ffffff] transition hover:bg-[var(--cds-button-primary-hover)]"
+                        >
+                          <span>Drill this line</span>
+                          <Dumbbell className="h-4 w-4" />
+                        </button>
+                        <button
+                          onClick={onStartPlayFromHere}
+                          className="flex h-12 items-center justify-between bg-[var(--cds-button-secondary)] px-4 text-[14px] text-[#ffffff] transition hover:bg-[var(--cds-button-secondary-hover)]"
+                        >
+                          <span>Play Stockfish</span>
+                          <ArrowRight className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+
+              {/* Clean Collapsible Strategy & Trap Accordion (Zero Clutter) */}
+              <div className="border-t border-b border-[var(--cds-border-subtle)]">
+                <button
+                  onClick={() => setShowPlans((s) => !s)}
+                  className="flex h-12 w-full items-center justify-between px-1 text-[14px] font-semibold tracking-[0.16px] text-[var(--cds-text-primary)] transition hover:text-[var(--cds-link-primary)]"
+                >
+                  <span>Key plans &amp; traps to watch</span>
+                  {showPlans ? (
+                    <ChevronUp className="h-4 w-4 text-[var(--cds-text-secondary)]" />
+                  ) : (
+                    <ChevronDown className="h-4 w-4 text-[var(--cds-text-secondary)]" />
+                  )}
+                </button>
+
+                {showPlans && (
+                  <div className="space-y-3 pb-4 pt-1">
+                    <ul className="space-y-2">
+                      {variation.keyPlans.map((plan, idx) => (
+                        <li
+                          key={idx}
+                          className="flex items-start gap-2.5 cds-body-short text-[var(--cds-text-primary)]"
+                        >
+                          <span className="mt-1.5 h-1.5 w-1.5 shrink-0 bg-[#0f62fe]" />
+                          <span>{plan}</span>
+                        </li>
+                      ))}
+                    </ul>
+
+                    <div className="flex items-start gap-2.5 border-l-[3px] border-l-[var(--cds-support-error)] bg-[var(--cds-layer-01)] p-3 cds-body-short text-[var(--cds-text-primary)]">
+                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--cds-support-error)]" />
+                      <span>
+                        <strong className="font-semibold">Trap to avoid: </strong>
+                        {variation.trapsToWatch}
+                      </span>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+
+          {/* DRILL MODE */}
+          {mode === 'drill' && (
+            <div className="space-y-4">
+              {/* Clean 3-Stat Strip */}
+              <div className="grid grid-cols-3 gap-[1px] border border-[var(--cds-border-subtle)] bg-[var(--cds-border-subtle)]">
+                <div className="bg-[var(--cds-layer-01)] p-3">
+                  <div className="cds-caption text-[var(--cds-text-secondary)]">Accuracy</div>
+                  <div className="cds-mono mt-1 text-[20px] font-semibold text-[var(--cds-support-success)]">
+                    {accuracy}%
+                  </div>
+                </div>
+                <div className="bg-[var(--cds-layer-01)] p-3">
+                  <div className="cds-caption text-[var(--cds-text-secondary)]">Streak</div>
+                  <div className="cds-mono mt-1 text-[20px] font-semibold text-[var(--cds-link-primary)]">
+                    {drillStats.streak}
+                  </div>
+                </div>
+                <div className="bg-[var(--cds-layer-01)] p-3">
+                  <div className="cds-caption text-[var(--cds-text-secondary)]">Step</div>
+                  <div className="cds-mono mt-1 text-[20px] font-semibold text-[var(--cds-text-primary)]">
+                    {Math.min(currentPly, totalPlies)}/{totalPlies}
+                  </div>
+                </div>
+              </div>
+
+              {drillStats.completed ? (
+                <div className="border-l-[3px] border-l-[var(--cds-support-success)] bg-[var(--cds-layer-01)] p-5">
+                  <div className="flex items-center gap-2 text-[16px] font-semibold text-[var(--cds-support-success)]">
+                    <CheckCircle2 className="h-5 w-5" />
+                    Variation mastered ({accuracy}% accuracy)
+                  </div>
+                  <p className="mt-2 cds-body-short text-[var(--cds-text-secondary)]">
+                    Move to the next London variation or practice converting this exact position against Stockfish.
+                  </p>
+                  <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <button
+                      onClick={onNextVariation}
+                      className="flex h-12 items-center justify-between bg-[var(--cds-button-primary)] px-4 text-[14px] text-[#ffffff] transition hover:bg-[var(--cds-button-primary-hover)]"
+                    >
+                      <span>Next variation</span>
+                      <ArrowRight className="h-4 w-4" />
+                    </button>
+                    <button
+                      onClick={onStartPlayFromHere}
+                      className="flex h-12 items-center justify-between bg-[var(--cds-button-secondary)] px-4 text-[14px] text-[#ffffff] transition hover:bg-[var(--cds-button-secondary-hover)]"
+                    >
+                      <span>Play Stockfish</span>
+                      <ArrowRight className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <div
+                    className={`border-l-[3px] bg-[var(--cds-layer-01)] p-5 ${
+                      drillStats.lastMessageType === 'correct'
+                        ? 'border-l-[var(--cds-support-success)]'
+                        : drillStats.lastMessageType === 'wrong'
+                        ? 'border-l-[var(--cds-support-error)]'
+                        : drillStats.lastMessageType === 'hint'
+                        ? 'border-l-[#0f62fe]'
+                        : 'border-l-[var(--cds-border-strong)]'
+                    }`}
+                  >
+                    <div className="text-[15px] font-semibold text-[var(--cds-text-primary)]">
+                      {drillStats.lastMessage ?? 'Your turn as White — play the London System move.'}
+                    </div>
+                    {activeMove && drillStats.lastMessageType === 'correct' && (
+                      <p className="mt-2 cds-body-short text-[var(--cds-text-secondary)]">
+                        {activeMove.comment}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      onClick={onRequestHint}
+                      className="flex h-12 items-center justify-between bg-[var(--cds-button-primary)] px-4 text-[14px] text-[#ffffff] transition hover:bg-[var(--cds-button-primary-hover)]"
+                    >
+                      <span>Show hint</span>
+                      <Lightbulb className="h-4 w-4" />
+                    </button>
+                    <button
+                      onClick={onRestartDrill}
+                      className="flex h-12 items-center justify-between bg-[var(--cds-button-secondary)] px-4 text-[14px] text-[#ffffff] transition hover:bg-[var(--cds-button-secondary-hover)]"
+                    >
+                      <span>Restart</span>
+                      <RotateCcw className="h-4 w-4" />
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
+          {/* EXPLORER MODE */}
+          {mode === 'explorer' && (
+            <div className="space-y-3">
+              <div className="cds-caption font-semibold uppercase text-[var(--cds-text-secondary)]">
+                London book moves from here
+              </div>
+              {bookMoves.length > 0 ? (
+                <div className="divide-y divide-[var(--cds-border-subtle)] border border-[var(--cds-border-subtle)]">
+                  {bookMoves.map((bm) => (
+                    <button
+                      key={bm.san}
+                      onClick={() => onPlaySan(bm.san)}
+                      className="flex w-full items-start justify-between gap-3 bg-[var(--cds-layer-01)] p-3.5 text-left transition hover:bg-[var(--cds-layer-hover-01)]"
+                    >
+                      <div className="min-w-0">
+                        <span className="cds-mono text-[15px] font-semibold text-[var(--cds-link-primary)]">
+                          {bm.san}
+                        </span>
+                        <p className="mt-1 line-clamp-2 cds-caption text-[var(--cds-text-secondary)]">
+                          {bm.comment}
+                        </p>
+                      </div>
+                      <span className="shrink-0 rounded-[24px] bg-[var(--cds-tag-gray-bg)] px-2.5 py-0.5 cds-mono text-[11px] text-[var(--cds-tag-gray-text)]">
+                        {bm.variationNames.length} {bm.variationNames.length === 1 ? 'line' : 'lines'}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <div className="bg-[var(--cds-layer-01)] p-4 cds-body-short text-[var(--cds-text-secondary)]">
+                  Out of opening book. Switch to the{' '}
+                  <button
+                    onClick={() => setActiveTab('engine')}
+                    className="font-semibold text-[var(--cds-link-primary)] underline"
+                  >
+                    Stockfish tab
+                  </button>{' '}
+                  to inspect top engine moves.
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* PLAY VS STOCKFISH MODE */}
+          {mode === 'play' && (
+            <div className="space-y-4 bg-[var(--cds-layer-01)] p-5">
+              <div>
+                <div className="mb-2 flex items-center justify-between cds-caption">
+                  <span className="uppercase text-[var(--cds-text-secondary)]">
+                    Stockfish strength
+                  </span>
+                  <span className="cds-mono font-semibold text-[var(--cds-link-primary)]">
+                    {botElo >= 3000 ? 'Full (3200+)' : `${botElo} ELO`}
+                  </span>
+                </div>
+                <div className="grid grid-cols-5 gap-[1px] border border-[var(--cds-border-subtle)] bg-[var(--cds-border-subtle)]">
+                  {ELO_PRESETS.map((preset) => (
+                    <button
+                      key={preset.elo}
+                      onClick={() => onSetBotElo(preset.elo)}
+                      className={`h-10 cds-mono text-[12px] transition ${
+                        botElo === preset.elo
+                          ? 'bg-[#0f62fe] font-semibold text-[#ffffff]'
+                          : 'bg-[var(--cds-background)] text-[var(--cds-text-primary)] hover:bg-[var(--cds-layer-hover-01)]'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {gameStatusText ? (
+                <div className="border-l-[3px] border-l-[#0f62fe] bg-[var(--cds-background)] p-4 text-[14px] font-semibold text-[var(--cds-text-primary)]">
+                  {gameStatusText}
+                </div>
+              ) : (
+                <div className="flex items-center justify-between bg-[var(--cds-background)] px-4 py-3.5 text-[14px] text-[var(--cds-text-primary)]">
+                  <span>
+                    {botThinking
+                      ? 'Stockfish 17.1 is thinking...'
+                      : 'Your turn as White — play on the board.'}
+                  </span>
+                  {botThinking && <span className="h-2.5 w-2.5 animate-ping bg-[#0f62fe]" />}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 2: CLEAN MOVE LIST */}
+      {activeTab === 'moves' && (
+        <div className="pt-4">
+          {movePairs.length === 0 ? (
+            <div className="bg-[var(--cds-layer-01)] p-4 cds-body-short text-[var(--cds-text-secondary)]">
+              Starting position — play a move or step forward.
+            </div>
+          ) : (
+            <div className="max-h-[420px] overflow-y-auto border border-[var(--cds-border-subtle)]">
+              <div className="grid grid-cols-[44px_1fr_1fr] divide-y divide-[var(--cds-border-subtle)] cds-mono text-[14px]">
+                {movePairs.map((pair) => (
+                  <React.Fragment key={pair.moveNumber}>
+                    <span className="bg-[var(--cds-layer-01)] px-3 py-2 text-[var(--cds-text-secondary)]">
+                      {pair.moveNumber}.
+                    </span>
+                    <button
+                      onClick={() => mode !== 'play' && onJumpToPly(pair.whitePly)}
+                      className={`px-3 py-2 text-left transition ${
+                        currentPly === pair.whitePly
+                          ? 'bg-[#0f62fe] font-semibold text-[#ffffff]'
+                          : 'bg-[var(--cds-background)] text-[var(--cds-text-primary)] hover:bg-[var(--cds-layer-hover-01)]'
+                      }`}
+                    >
+                      {pair.white}
+                    </button>
+                    {pair.black ? (
+                      <button
+                        onClick={() => mode !== 'play' && onJumpToPly(pair.blackPly)}
+                        className={`px-3 py-2 text-left transition ${
+                          currentPly === pair.blackPly
+                            ? 'bg-[#0f62fe] font-semibold text-[#ffffff]'
+                            : 'bg-[var(--cds-background)] text-[var(--cds-text-primary)] hover:bg-[var(--cds-layer-hover-01)]'
+                        }`}
+                      >
+                        {pair.black}
+                      </button>
+                    ) : (
+                      <span className="bg-[var(--cds-background)]" />
+                    )}
+                  </React.Fragment>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 3: LIVE STOCKFISH 17.1 */}
+      {activeTab === 'engine' && (
+        <div className="pt-4 space-y-4">
+          <div className="bg-[var(--cds-layer-01)] p-4">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Cpu className="h-4 w-4 text-[var(--cds-link-primary)]" />
+                <span className="text-[14px] font-semibold text-[var(--cds-text-primary)]">
+                  Stockfish 17.1 WASM
+                </span>
+                {engineEnabled && (
+                  <span className="cds-mono text-[12px] text-[var(--cds-text-secondary)]">
+                    {engineState.status === 'loading' ? 'Loading...' : `depth ${engineState.depth}`}
+                  </span>
+                )}
+              </div>
+
+              <button
+                onClick={onToggleEngine}
+                className={`h-8 px-3.5 cds-mono text-[12px] font-semibold transition ${
+                  engineEnabled
+                    ? 'bg-[#0f62fe] text-[#ffffff]'
+                    : 'bg-[var(--cds-layer-02)] text-[var(--cds-text-secondary)]'
+                }`}
+              >
+                {engineEnabled ? 'ON' : 'OFF'}
+              </button>
             </div>
 
-            {/* Carbon Expressive Light Display Heading (weight 300) */}
-            <h2 className="cds-display mt-2 text-[26px] leading-[1.2] text-[var(--cds-text-primary)]">
-              {mode === 'explorer' ? 'London Opening Explorer' : variation.name}
-            </h2>
-            <p className="mt-1 cds-body-short text-[var(--cds-text-secondary)]">
-              {mode === 'explorer'
-                ? 'Play any move to inspect London theory and live Stockfish lines.'
-                : variation.subtitle}
-            </p>
+            {engineEnabled && (
+              <div className="mt-3">
+                {engineState.status === 'error' ? (
+                  <p className="cds-body-short text-[var(--cds-support-error)]">
+                    {engineState.errorMessage ?? 'Engine error.'}
+                  </p>
+                ) : engineState.lines.length === 0 ? (
+                  <p className="cds-caption text-[var(--cds-text-secondary)]">
+                    {mode === 'play'
+                      ? 'Live analysis is paused while sparring vs Stockfish.'
+                      : 'Analyzing position...'}
+                  </p>
+                ) : (
+                  <div className="divide-y divide-[var(--cds-border-subtle)] border border-[var(--cds-border-subtle)]">
+                    {engineState.lines.map((line) => {
+                      const evalStr = formatEval(line);
+                      const isWhiteBetter =
+                        (line.mate !== null && line.mate > 0) ||
+                        (line.scoreCp !== null && line.scoreCp >= 0);
+
+                      return (
+                        <button
+                          key={line.multipv}
+                          onClick={() => {
+                            if (line.pvUci[0] && mode !== 'drill' && mode !== 'play') {
+                              onPlayUci(line.pvUci[0]);
+                            }
+                          }}
+                          className={`flex w-full items-center gap-3 bg-[var(--cds-background)] px-3 py-2.5 text-left transition ${
+                            mode === 'explorer' || mode === 'learn'
+                              ? 'hover:bg-[var(--cds-layer-hover-01)] cursor-pointer'
+                              : 'cursor-default'
+                          }`}
+                        >
+                          <span
+                            className={`w-14 shrink-0 py-0.5 text-center cds-mono text-[12px] font-semibold ${
+                              isWhiteBetter
+                                ? 'bg-[#f4f4f4] text-[#161616] border border-[#c6c6c6]'
+                                : 'bg-[#161616] text-[#ffffff]'
+                            }`}
+                          >
+                            {evalStr}
+                          </span>
+                          <span className="truncate cds-mono text-[13px] text-[var(--cds-text-primary)]">
+                            {line.pvSan.slice(0, 6).join(' ')}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {mode !== 'play' && (
             <button
               onClick={onStartPlayFromHere}
-              title="Play against Stockfish from this position"
-              className="shrink-0 border border-[var(--cds-link-primary)] bg-transparent px-3 py-1.5 text-[12px] font-normal tracking-[0.32px] text-[var(--cds-link-primary)] transition hover:bg-[var(--cds-button-primary)] hover:text-[#ffffff]"
+              className="flex h-12 w-full items-center justify-between bg-[var(--cds-button-secondary)] px-4 text-[14px] text-[#ffffff] transition hover:bg-[var(--cds-button-secondary-hover)]"
             >
-              Play SF
+              <span>Play vs Stockfish from this position</span>
+              <ArrowRight className="h-4 w-4" />
             </button>
           )}
         </div>
-
-        {/* LEARN MODE */}
-        {mode === 'learn' && (
-          <div className="mt-4 space-y-4">
-            {activeMove ? (
-              <div className="border-l-[3px] border-l-[#0f62fe] bg-[var(--cds-background)] p-3.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="cds-mono text-[15px] font-semibold text-[var(--cds-link-primary)]">
-                    {Math.ceil(currentPly / 2)}.{currentPly % 2 === 1 ? '' : '..'} {activeMove.san}
-                  </span>
-                  {activeMove.keyIdea && (
-                    <span className="rounded-[24px] bg-[var(--cds-tag-blue-bg)] px-2.5 py-0.5 text-[11px] text-[var(--cds-tag-blue-text)]">
-                      {activeMove.keyIdea}
-                    </span>
-                  )}
-                </div>
-                <p className="mt-2 cds-body-short text-[var(--cds-text-primary)]">
-                  {activeMove.comment}
-                </p>
-              </div>
-            ) : (
-              <div className="bg-[var(--cds-background)] p-3.5">
-                <p className="cds-body-short text-[var(--cds-text-primary)]">{variation.summary}</p>
-              </div>
-            )}
-
-            {nextExpectedMove && (
-              <button
-                onClick={() => onJumpToPly(currentPly + 1)}
-                className="flex h-12 w-full items-center justify-between bg-[var(--cds-button-primary)] px-4 text-[14px] font-normal tracking-[0.16px] text-[#ffffff] transition hover:bg-[var(--cds-button-primary-hover)] active:bg-[var(--cds-button-primary-active)]"
-              >
-                <span>
-                  Step to{' '}
-                  <span className="cds-mono font-semibold">{nextExpectedMove.san}</span>
-                </span>
-                <ArrowRight className="h-4 w-4" />
-              </button>
-            )}
-
-            {/* Strategic Plans */}
-            <div className="space-y-2 border-t border-[var(--cds-border-subtle)] pt-3">
-              <div className="cds-caption font-semibold uppercase text-[var(--cds-text-secondary)]">
-                Key strategic plans
-              </div>
-              <ul className="space-y-2">
-                {variation.keyPlans.map((plan, idx) => (
-                  <li
-                    key={idx}
-                    className="flex items-start gap-2.5 cds-body-short text-[var(--cds-text-primary)]"
-                  >
-                    <span className="mt-1.5 h-1.5 w-1.5 shrink-0 bg-[#0f62fe]" />
-                    <span>{plan}</span>
-                  </li>
-                ))}
-              </ul>
-
-              {/* Carbon Inline Notification (Error / Warning Accent) */}
-              <div className="mt-3 flex items-start gap-2.5 border-l-[3px] border-l-[var(--cds-support-error)] bg-[var(--cds-background)] p-3 cds-body-short text-[var(--cds-text-primary)]">
-                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--cds-support-error)]" />
-                <span>
-                  <strong className="font-semibold">Watch out: </strong>
-                  {variation.trapsToWatch}
-                </span>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* DRILL MODE */}
-        {mode === 'drill' && (
-          <div className="mt-4 space-y-4">
-            {/* Telemetry Grid (1px Carbon hairline grid) */}
-            <div className="grid grid-cols-3 gap-[1px] bg-[var(--cds-border-subtle)] border border-[var(--cds-border-subtle)]">
-              <div className="bg-[var(--cds-background)] p-3">
-                <div className="cds-caption text-[var(--cds-text-secondary)]">Accuracy</div>
-                <div className="cds-mono mt-1 text-[20px] font-semibold text-[var(--cds-support-success)]">
-                  {accuracy}%
-                </div>
-              </div>
-              <div className="bg-[var(--cds-background)] p-3">
-                <div className="cds-caption text-[var(--cds-text-secondary)]">Streak</div>
-                <div className="cds-mono mt-1 text-[20px] font-semibold text-[var(--cds-link-primary)]">
-                  {drillStats.streak}
-                </div>
-              </div>
-              <div className="bg-[var(--cds-background)] p-3">
-                <div className="cds-caption text-[var(--cds-text-secondary)]">Progress</div>
-                <div className="cds-mono mt-1 text-[20px] font-semibold text-[var(--cds-text-primary)]">
-                  {Math.min(currentPly, variation.moves.length)}/{variation.moves.length}
-                </div>
-              </div>
-            </div>
-
-            {drillStats.completed ? (
-              <div className="border-l-[3px] border-l-[var(--cds-support-success)] bg-[var(--cds-background)] p-4">
-                <div className="flex items-center gap-2 text-[14px] font-semibold text-[var(--cds-support-success)]">
-                  <CheckCircle2 className="h-4 w-4" />
-                  Variation mastered ({accuracy}% accuracy)
-                </div>
-                <p className="mt-1 cds-body-short text-[var(--cds-text-secondary)]">
-                  Repeat this line to lock it in, move to the next variation, or spar against Stockfish from here.
-                </p>
-                <div className="mt-4 flex flex-wrap gap-2">
-                  <button
-                    onClick={onNextVariation}
-                    className="flex h-10 items-center gap-2 bg-[var(--cds-button-primary)] px-4 text-[14px] text-[#ffffff] transition hover:bg-[var(--cds-button-primary-hover)]"
-                  >
-                    <span>Next line</span>
-                    <ArrowRight className="h-4 w-4" />
-                  </button>
-                  <button
-                    onClick={onRestartDrill}
-                    className="flex h-10 items-center gap-2 bg-[var(--cds-button-secondary)] px-4 text-[14px] text-[#ffffff] transition hover:bg-[var(--cds-button-secondary-hover)]"
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" />
-                    <span>Retry</span>
-                  </button>
-                  <button
-                    onClick={onStartPlayFromHere}
-                    className="flex h-10 items-center gap-2 border border-[var(--cds-link-primary)] bg-transparent px-4 text-[14px] text-[var(--cds-link-primary)] transition hover:bg-[var(--cds-button-primary)] hover:text-[#ffffff]"
-                  >
-                    <span>Play Stockfish</span>
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div
-                className={`border-l-[3px] bg-[var(--cds-background)] p-3.5 cds-body-short ${
-                  drillStats.lastMessageType === 'correct'
-                    ? 'border-l-[var(--cds-support-success)] text-[var(--cds-text-primary)]'
-                    : drillStats.lastMessageType === 'wrong'
-                    ? 'border-l-[var(--cds-support-error)] text-[var(--cds-text-primary)]'
-                    : drillStats.lastMessageType === 'hint'
-                    ? 'border-l-[#0f62fe] text-[var(--cds-text-primary)]'
-                    : 'border-l-[var(--cds-border-strong)] text-[var(--cds-text-secondary)]'
-                }`}
-              >
-                <div className="font-semibold">
-                  {drillStats.lastMessage ??
-                    'Your move as White. Play the London System move on the board.'}
-                </div>
-                {activeMove && drillStats.lastMessageType === 'correct' && (
-                  <p className="mt-1.5 cds-caption text-[var(--cds-text-secondary)]">
-                    {activeMove.comment}
-                  </p>
-                )}
-              </div>
-            )}
-
-            {!drillStats.completed && (
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  onClick={onRequestHint}
-                  className="flex h-10 items-center justify-between bg-[var(--cds-button-primary)] px-3.5 text-[14px] text-[#ffffff] transition hover:bg-[var(--cds-button-primary-hover)]"
-                >
-                  <span>Show hint</span>
-                  <Lightbulb className="h-4 w-4" />
-                </button>
-                <button
-                  onClick={onRestartDrill}
-                  className="flex h-10 items-center justify-between bg-[var(--cds-button-secondary)] px-3.5 text-[14px] text-[#ffffff] transition hover:bg-[var(--cds-button-secondary-hover)]"
-                >
-                  <span>Reset line</span>
-                  <RotateCcw className="h-4 w-4" />
-                </button>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* EXPLORER MODE */}
-        {mode === 'explorer' && (
-          <div className="mt-4 space-y-2">
-            <div className="cds-caption font-semibold uppercase text-[var(--cds-text-secondary)]">
-              London repertoire book moves
-            </div>
-            {bookMoves.length > 0 ? (
-              <div className="divide-y divide-[var(--cds-border-subtle)] border border-[var(--cds-border-subtle)]">
-                {bookMoves.map((bm) => (
-                  <button
-                    key={bm.san}
-                    onClick={() => onPlaySan(bm.san)}
-                    className="flex w-full items-start justify-between gap-3 bg-[var(--cds-background)] p-3 text-left transition hover:bg-[var(--cds-layer-hover-01)]"
-                  >
-                    <div className="min-w-0">
-                      <span className="cds-mono text-[14px] font-semibold text-[var(--cds-link-primary)]">
-                        {bm.san}
-                      </span>
-                      <p className="mt-0.5 line-clamp-2 cds-caption text-[var(--cds-text-secondary)]">
-                        {bm.comment}
-                      </p>
-                    </div>
-                    <span className="shrink-0 rounded-[24px] bg-[var(--cds-tag-gray-bg)] px-2 py-0.5 cds-mono text-[11px] text-[var(--cds-tag-gray-text)]">
-                      {bm.variationNames.length}{' '}
-                      {bm.variationNames.length === 1 ? 'line' : 'lines'}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            ) : (
-              <div className="bg-[var(--cds-background)] p-3.5 cds-body-short text-[var(--cds-text-secondary)]">
-                Out of London opening book. Use Stockfish 17.1 below to analyze any continuation.
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* PLAY VS STOCKFISH MODE */}
-        {mode === 'play' && (
-          <div className="mt-4 space-y-3">
-            <div>
-              <div className="mb-2 flex items-center justify-between cds-caption">
-                <span className="uppercase text-[var(--cds-text-secondary)]">
-                  Stockfish strength
-                </span>
-                <span className="cds-mono font-semibold text-[var(--cds-link-primary)]">
-                  {botElo >= 3000 ? 'Full (3200+)' : `${botElo} ELO`}
-                </span>
-              </div>
-              <div className="grid grid-cols-5 gap-[1px] bg-[var(--cds-border-subtle)] border border-[var(--cds-border-subtle)]">
-                {ELO_PRESETS.map((preset) => (
-                  <button
-                    key={preset.elo}
-                    onClick={() => onSetBotElo(preset.elo)}
-                    className={`h-10 cds-mono text-[12px] transition ${
-                      botElo === preset.elo
-                        ? 'bg-[#0f62fe] font-semibold text-[#ffffff]'
-                        : 'bg-[var(--cds-background)] text-[var(--cds-text-primary)] hover:bg-[var(--cds-layer-hover-01)]'
-                    }`}
-                  >
-                    {preset.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {gameStatusText ? (
-              <div className="border-l-[3px] border-l-[#0f62fe] bg-[var(--cds-background)] p-3.5 cds-body-short font-semibold text-[var(--cds-text-primary)]">
-                {gameStatusText}
-              </div>
-            ) : (
-              <div className="flex items-center justify-between bg-[var(--cds-background)] px-3.5 py-3 cds-body-short text-[var(--cds-text-primary)]">
-                <span>
-                  {botThinking
-                    ? 'Stockfish 17.1 is calculating...'
-                    : 'Your move as White — play on the board.'}
-                </span>
-                {botThinking && (
-                  <span className="h-2 w-2 animate-ping bg-[#0f62fe]" />
-                )}
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-
-      {/* Live Stockfish 17.1 Analysis Tile (Carbon Layer 01) */}
-      <div className="bg-[var(--cds-layer-01)] p-4">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Cpu className="h-4 w-4 text-[var(--cds-link-primary)]" />
-            <span className="cds-caption font-semibold uppercase text-[var(--cds-text-primary)]">
-              Stockfish 17.1
-            </span>
-            {engineEnabled && (
-              <span className="cds-mono text-[11px] text-[var(--cds-text-secondary)]">
-                {engineState.status === 'loading'
-                  ? 'Loading WASM...'
-                  : `depth ${engineState.depth}`}
-              </span>
-            )}
-          </div>
-
-          <button
-            onClick={onToggleEngine}
-            className={`h-7 px-3 cds-mono text-[11px] font-semibold transition ${
-              engineEnabled
-                ? 'bg-[#0f62fe] text-[#ffffff]'
-                : 'bg-[var(--cds-layer-02)] text-[var(--cds-text-secondary)] hover:text-[var(--cds-text-primary)]'
-            }`}
-          >
-            {engineEnabled ? 'ON' : 'OFF'}
-          </button>
-        </div>
-
-        {engineEnabled && (
-          <div className="mt-3">
-            {engineState.status === 'error' ? (
-              <p className="cds-body-short text-[var(--cds-support-error)]">
-                {engineState.errorMessage ?? 'Engine error.'}
-              </p>
-            ) : engineState.lines.length === 0 ? (
-              <p className="cds-caption text-[var(--cds-text-secondary)]">
-                {mode === 'play'
-                  ? 'Live hints paused while sparring vs Stockfish.'
-                  : 'Calculating best continuations...'}
-              </p>
-            ) : (
-              <div className="divide-y divide-[var(--cds-border-subtle)] border border-[var(--cds-border-subtle)]">
-                {engineState.lines.map((line) => {
-                  const evalStr = formatEval(line);
-                  const isWhiteBetter =
-                    (line.mate !== null && line.mate > 0) ||
-                    (line.scoreCp !== null && line.scoreCp >= 0);
-
-                  return (
-                    <button
-                      key={line.multipv}
-                      onClick={() => {
-                        if (line.pvUci[0] && mode !== 'drill' && mode !== 'play') {
-                          onPlayUci(line.pvUci[0]);
-                        }
-                      }}
-                      className={`flex w-full items-center gap-3 bg-[var(--cds-background)] px-3 py-2 text-left transition ${
-                        mode === 'explorer' || mode === 'learn'
-                          ? 'hover:bg-[var(--cds-layer-hover-01)] cursor-pointer'
-                          : 'cursor-default'
-                      }`}
-                    >
-                      <span
-                        className={`w-12 shrink-0 py-0.5 text-center cds-mono text-[12px] font-semibold ${
-                          isWhiteBetter
-                            ? 'bg-[#f4f4f4] text-[#161616] border border-[#c6c6c6]'
-                            : 'bg-[#161616] text-[#ffffff]'
-                        }`}
-                      >
-                        {evalStr}
-                      </span>
-                      <span className="truncate cds-mono text-[13px] text-[var(--cds-text-primary)]">
-                        {line.pvSan.slice(0, 6).join(' ')}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-
-      {/* Move Sequence Tile (Carbon Layer 01) */}
-      <div className="bg-[var(--cds-layer-01)] p-4">
-        <div className="mb-3 flex items-center justify-between">
-          <span className="cds-caption font-semibold uppercase text-[var(--cds-text-secondary)]">
-            Move sequence
-          </span>
-          <span className="cds-mono text-[11px] text-[var(--cds-text-secondary)]">
-            Ply {currentPly}/{movesToDisplay.length}
-          </span>
-        </div>
-
-        {movePairs.length === 0 ? (
-          <p className="cds-caption text-[var(--cds-text-secondary)]">
-            Starting position — make a move on the board.
-          </p>
-        ) : (
-          <div className="max-h-44 overflow-y-auto border border-[var(--cds-border-subtle)] bg-[var(--cds-background)]">
-            <div className="grid grid-cols-[36px_1fr_1fr] divide-y divide-[var(--cds-border-subtle)] cds-mono text-[13px]">
-              {movePairs.map((pair) => (
-                <React.Fragment key={pair.moveNumber}>
-                  <span className="bg-[var(--cds-layer-01)] px-2 py-1.5 text-[var(--cds-text-secondary)]">
-                    {pair.moveNumber}.
-                  </span>
-                  <button
-                    onClick={() => mode !== 'play' && onJumpToPly(pair.whitePly)}
-                    className={`px-2.5 py-1.5 text-left transition ${
-                      currentPly === pair.whitePly
-                        ? 'bg-[#0f62fe] font-semibold text-[#ffffff]'
-                        : 'text-[var(--cds-text-primary)] hover:bg-[var(--cds-layer-hover-01)]'
-                    }`}
-                  >
-                    {pair.white}
-                  </button>
-                  {pair.black ? (
-                    <button
-                      onClick={() => mode !== 'play' && onJumpToPly(pair.blackPly)}
-                      className={`px-2.5 py-1.5 text-left transition ${
-                        currentPly === pair.blackPly
-                          ? 'bg-[#0f62fe] font-semibold text-[#ffffff]'
-                          : 'text-[var(--cds-text-primary)] hover:bg-[var(--cds-layer-hover-01)]'
-                      }`}
-                    >
-                      {pair.black}
-                    </button>
-                  ) : (
-                    <span />
-                  )}
-                </React.Fragment>
-              ))}
-            </div>
-          </div>
-        )}
-      </div>
+      )}
     </div>
   );
 };

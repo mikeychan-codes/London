@@ -86,13 +86,12 @@ export default function App() {
   const [customHistory, setCustomHistory] = useState<string[]>([]);
   const [customPly, setCustomPly] = useState<number>(0);
 
-  // Carbon UI Theme (White default / Gray 100 Dark)
   const [carbonTheme, setCarbonTheme] = useState<CarbonTheme>(loadCarbonTheme);
   const [flipped, setFlipped] = useState<boolean>(false);
   const [soundOn, setSoundOn] = useState<boolean>(true);
   const [themeId, setThemeId] = useState<BoardThemeId>(loadBoardTheme);
   const [showThemeMenu, setShowThemeMenu] = useState<boolean>(false);
-  const [mobileDrawerOpen, setMobileDrawerOpen] = useState<boolean>(false);
+  const [catalogOpen, setCatalogOpen] = useState<boolean>(false);
 
   const [drillStats, setDrillStats] = useState<DrillStats>(INITIAL_DRILL_STATS);
   const [hintLevel, setHintLevel] = useState<0 | 1 | 2>(0);
@@ -113,7 +112,6 @@ export default function App() {
 
   const book = useMemo(() => getPositionBook(), []);
 
-  // Apply Carbon theme token attribute to <html>
   useEffect(() => {
     document.documentElement.setAttribute('data-carbon-theme', carbonTheme);
     try {
@@ -420,7 +418,7 @@ export default function App() {
       setCurrentPly(0);
       setDrillStats(INITIAL_DRILL_STATS);
       setHintLevel(0);
-      setMobileDrawerOpen(false);
+      setCatalogOpen(false);
       if (mode === 'explorer' || mode === 'play') {
         setMode('learn');
       }
@@ -457,7 +455,7 @@ export default function App() {
     setDrillStats(INITIAL_DRILL_STATS);
     setHintLevel(0);
     setMode('drill');
-    setMobileDrawerOpen(false);
+    setCatalogOpen(false);
   }, [mastery, selectedVariation.id]);
 
   const handleNextVariation = useCallback(() => {
@@ -505,7 +503,8 @@ export default function App() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-      if (e.key === 'ArrowRight' && mode !== 'drill' && mode !== 'play') {
+      if ((e.key === 'ArrowRight' || e.key === ' ') && mode !== 'drill' && mode !== 'play') {
+        if (e.key === ' ') e.preventDefault();
         jumpToPly(activePly + 1);
       } else if (e.key === 'ArrowLeft' && mode !== 'play') {
         jumpToPly(activePly - 1);
@@ -517,6 +516,9 @@ export default function App() {
         setFlipped((f) => !f);
       } else if ((e.key === 'h' || e.key === 'H') && mode === 'drill') {
         handleRequestHint();
+      } else if (e.key === 'Escape') {
+        setCatalogOpen(false);
+        setShowThemeMenu(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -528,18 +530,20 @@ export default function App() {
     let hSq: string | null = null;
 
     if (mode === 'learn') {
-      const prevMove = currentPly > 0 ? selectedVariation.moves[currentPly - 1] : null;
-      if (prevMove?.arrows) {
-        for (const [from, to, color] of prevMove.arrows) {
-          arrows.push({ from, to, color });
-        }
-      }
       const nextMove = selectedVariation.moves[currentPly];
       if (nextMove) {
         const temp = new Chess(fen);
         const m = temp.move(nextMove.san);
         if (m) {
           arrows.push({ from: m.from, to: m.to, color: 'green' });
+        }
+      }
+      const prevMove = currentPly > 0 ? selectedVariation.moves[currentPly - 1] : null;
+      if (prevMove?.arrows) {
+        for (const [from, to, color] of prevMove.arrows) {
+          if (!arrows.some((a) => a.from === from && a.to === to)) {
+            arrows.push({ from, to, color });
+          }
         }
       }
     }
@@ -558,18 +562,16 @@ export default function App() {
       }
     }
 
+    // Only show dashed Stockfish arrow in Explorer (keeps Learn mode super clean and uncluttered!)
     if (
       engineEnabled &&
-      (mode === 'explorer' || mode === 'learn') &&
+      mode === 'explorer' &&
       engineState.lines[0]?.bestMoveFrom &&
       engineState.lines[0]?.bestMoveTo
     ) {
       const sfFrom = engineState.lines[0].bestMoveFrom;
       const sfTo = engineState.lines[0].bestMoveTo;
-      const duplicate = arrows.some((a) => a.from === sfFrom && a.to === sfTo);
-      if (!duplicate) {
-        arrows.push({ from: sfFrom, to: sfTo, color: 'sky', dashed: true });
-      }
+      arrows.push({ from: sfFrom, to: sfTo, color: 'sky', dashed: true });
     }
 
     return { boardArrows: arrows, hintSquare: hSq };
@@ -587,40 +589,37 @@ export default function App() {
   const topEngineLine = engineState.lines[0];
 
   const MODE_TABS: { id: AppMode; label: string; shortLabel: string }[] = [
-    { id: 'learn', label: 'Learn lines', shortLabel: 'Learn' },
-    { id: 'drill', label: 'Drill moves', shortLabel: 'Drill' },
+    { id: 'learn', label: 'Learn', shortLabel: 'Learn' },
+    { id: 'drill', label: 'Drill', shortLabel: 'Drill' },
     { id: 'explorer', label: 'Explorer', shortLabel: 'Explore' },
     { id: 'play', label: 'Play Stockfish', shortLabel: 'Play SF' },
   ];
 
   return (
     <div className="flex min-h-screen flex-col bg-[var(--cds-background)] text-[var(--cds-text-primary)]">
-      {/* IBM Carbon Dark Masthead: #161616, exact 48px height, 0px radius */}
+      {/* IBM Carbon Dark Masthead: #161616, exact 48px height */}
       <header className="sticky top-0 z-30 border-b border-[#393939] bg-[#161616] text-[#ffffff]">
-        <div className="mx-auto flex h-12 max-w-[1584px] items-stretch justify-between">
-          {/* Left: Mobile drawer trigger + Carbon Brand Lockup + Desktop Nav Links */}
+        <div className="mx-auto flex h-12 max-w-[1280px] items-stretch justify-between">
+          {/* Left: Catalog Drawer Trigger + Brand + Desktop Mode Tabs */}
           <div className="flex items-stretch">
             <button
-              onClick={() => setMobileDrawerOpen(true)}
-              aria-label="Open variations menu"
-              className="flex h-12 w-12 items-center justify-center text-[#f4f4f4] transition hover:bg-[#262626] lg:hidden"
+              onClick={() => setCatalogOpen(true)}
+              aria-label="Open variations catalog"
+              className="flex h-12 items-center gap-2 border-r border-[#393939] px-3.5 text-[14px] tracking-[0.16px] text-[#f4f4f4] transition hover:bg-[#262626]"
             >
-              <Menu className="h-5 w-5" />
+              <Menu className="h-4.5 w-4.5" />
+              <span className="hidden sm:inline">Variations</span>
             </button>
 
-            <div className="flex items-center gap-2 whitespace-nowrap border-r border-[#393939] px-3 sm:px-4">
-              <span className="hidden text-[14px] font-normal tracking-[0.16px] text-[#c6c6c6] sm:inline">
-                Chess
-              </span>
+            <div className="flex items-center gap-2 whitespace-nowrap border-r border-[#393939] px-3.5">
               <span className="text-[14px] font-semibold tracking-[0.16px] text-[#ffffff]">
                 London System
               </span>
-              <span className="hidden cds-mono text-[11px] text-[#78a9ff] sm:inline">
-                SF 17.1
+              <span className="hidden cds-mono text-[11px] text-[#78a9ff] md:inline">
+                Stockfish 17.1
               </span>
             </div>
 
-            {/* Carbon Horizontal Navigation Links */}
             <nav className="hidden items-stretch md:flex">
               {MODE_TABS.map((tab) => {
                 const active = mode === tab.id;
@@ -641,14 +640,13 @@ export default function App() {
             </nav>
           </div>
 
-          {/* Right: 48px Carbon Utility Actions */}
+          {/* Right: 48px Carbon Utility Controls */}
           <div className="flex items-stretch">
-            {/* Board Theme Dropdown */}
             <div className="relative flex">
               <button
                 onClick={() => setShowThemeMenu((s) => !s)}
                 title="Board theme"
-                className="flex h-12 w-12 items-center justify-center text-[#f4f4f4] transition hover:bg-[#262626]"
+                className="flex h-12 w-11 items-center justify-center text-[#f4f4f4] transition hover:bg-[#262626] sm:w-12"
               >
                 <Palette className="h-4.5 w-4.5" />
               </button>
@@ -690,11 +688,10 @@ export default function App() {
               )}
             </div>
 
-            {/* White / Gray 100 Carbon Theme Toggle */}
             <button
               onClick={() => setCarbonTheme((t) => (t === 'white' ? 'g100' : 'white'))}
-              title={carbonTheme === 'white' ? 'Switch to Carbon Gray 100 (Dark)' : 'Switch to Carbon White (Light)'}
-              className="flex h-12 w-12 items-center justify-center text-[#f4f4f4] transition hover:bg-[#262626]"
+              title={carbonTheme === 'white' ? 'Switch to Carbon Dark' : 'Switch to Carbon White'}
+              className="flex h-12 w-11 items-center justify-center text-[#f4f4f4] transition hover:bg-[#262626] sm:w-12"
             >
               {carbonTheme === 'white' ? <Moon className="h-4.5 w-4.5" /> : <Sun className="h-4.5 w-4.5" />}
             </button>
@@ -702,7 +699,7 @@ export default function App() {
             <button
               onClick={() => setSoundOn((s) => !s)}
               title={soundOn ? 'Mute sounds' : 'Enable sounds'}
-              className="flex h-12 w-12 items-center justify-center text-[#f4f4f4] transition hover:bg-[#262626]"
+              className="flex h-12 w-11 items-center justify-center text-[#f4f4f4] transition hover:bg-[#262626] sm:w-12"
             >
               {soundOn ? <Volume2 className="h-4.5 w-4.5" /> : <VolumeX className="h-4.5 w-4.5 text-[#8d8d8d]" />}
             </button>
@@ -710,14 +707,14 @@ export default function App() {
             <button
               onClick={() => setFlipped((f) => !f)}
               title="Flip board (F)"
-              className="flex h-12 w-12 items-center justify-center text-[#f4f4f4] transition hover:bg-[#262626]"
+              className="flex h-12 w-11 items-center justify-center text-[#f4f4f4] transition hover:bg-[#262626] sm:w-12"
             >
               <FlipVertical2 className="h-4.5 w-4.5" />
             </button>
           </div>
         </div>
 
-        {/* Mobile Mode Tabs (Carbon flat bottom-border tabs) */}
+        {/* Mobile Mode Tabs */}
         <div className="grid grid-cols-4 border-t border-[#393939] bg-[#161616] md:hidden">
           {MODE_TABS.map((tab) => {
             const active = mode === tab.id;
@@ -738,132 +735,119 @@ export default function App() {
         </div>
       </header>
 
-      {/* Carbon 2x Grid Workspace (Max 1584px) */}
-      <main className="mx-auto flex w-full max-w-[1584px] flex-1 flex-col lg:grid lg:grid-cols-[304px_minmax(0,1fr)_384px] xl:grid-cols-[320px_minmax(0,1fr)_416px]">
-        {/* Left Sidebar (Desktop) */}
-        <aside className="hidden border-r border-[var(--cds-border-subtle)] lg:sticky lg:top-12 lg:block lg:h-[calc(100vh-3rem)]">
-          <RepertoireSidebar
-            selectedVariationId={selectedVariation.id}
-            mastery={mastery}
-            onSelectVariation={handleSelectVariation}
-            onStartRandomDrill={handleStartRandomDrill}
-          />
-        </aside>
+      {/* Spacious, Breathable 2-Column Studio (Zero Bulk!) */}
+      <main className="mx-auto grid w-full max-w-[1220px] flex-1 grid-cols-1 gap-6 px-4 py-4 sm:px-6 sm:py-6 lg:grid-cols-[minmax(0,580px)_minmax(340px,1fr)] lg:items-start lg:gap-10 lg:px-8 lg:py-8">
+        {/* Left: Board + Eval Bar + Clean Playback Strip */}
+        <section className="mx-auto w-full max-w-[560px] lg:max-w-none">
+          {/* Mobile Horizontal Eval Bar */}
+          <div className="mb-2 lg:hidden">
+            <EvalBar
+              topLine={topEngineLine}
+              flipped={flipped}
+              orientation="horizontal"
+              enabled={engineEnabled && mode !== 'play'}
+            />
+          </div>
 
-        {/* Center Board Stage */}
-        <section className="flex flex-col items-center justify-start bg-[var(--cds-background)] p-4 sm:p-6 lg:justify-center lg:p-8">
-          <div className="w-full max-w-[544px] lg:max-w-[576px] xl:max-w-[608px]">
-            {/* Mobile Horizontal Eval Bar */}
-            <div className="mb-2 lg:hidden">
+          <div className="flex items-stretch gap-2">
+            <div className="hidden lg:block">
               <EvalBar
                 topLine={topEngineLine}
                 flipped={flipped}
-                orientation="horizontal"
+                orientation="vertical"
                 enabled={engineEnabled && mode !== 'play'}
               />
             </div>
 
-            {/* Board + Desktop Vertical Eval Bar */}
-            <div className="flex items-stretch gap-2">
-              <div className="hidden lg:block">
-                <EvalBar
-                  topLine={topEngineLine}
-                  flipped={flipped}
-                  orientation="vertical"
-                  enabled={engineEnabled && mode !== 'play'}
-                />
-              </div>
+            <div className="flex-1">
+              <ChessBoard
+                fen={fen}
+                flipped={flipped}
+                themeId={themeId}
+                interactive={mode !== 'play' || (!botThinking && !chess.isGameOver())}
+                allowedColor={mode === 'drill' || mode === 'play' ? 'w' : 'both'}
+                lastMove={lastMove}
+                arrows={boardArrows}
+                hintSquare={hintSquare}
+                feedback={feedback}
+                onMove={handleBoardMove}
+              />
+            </div>
+          </div>
 
-              <div className="flex-1">
-                <ChessBoard
-                  fen={fen}
-                  flipped={flipped}
-                  themeId={themeId}
-                  interactive={mode !== 'play' || (!botThinking && !chess.isGameOver())}
-                  allowedColor={mode === 'drill' || mode === 'play' ? 'w' : 'both'}
-                  lastMove={lastMove}
-                  arrows={boardArrows}
-                  hintSquare={hintSquare}
-                  feedback={feedback}
-                  onMove={handleBoardMove}
-                />
-              </div>
+          {/* Minimalist 40px Carbon Playback Strip */}
+          <div className="mt-2 flex items-stretch justify-between border border-[var(--cds-border-subtle)] bg-[var(--cds-layer-01)]">
+            <div className="flex items-stretch divide-x divide-[var(--cds-border-subtle)]">
+              <button
+                onClick={() => jumpToPly(0)}
+                disabled={activePly === 0 || mode === 'play'}
+                title="Start position (Home)"
+                className="flex h-10 w-10 items-center justify-center text-[var(--cds-text-primary)] transition hover:bg-[var(--cds-layer-hover-01)] disabled:text-[var(--cds-text-disabled)] disabled:hover:bg-transparent"
+              >
+                <ChevronFirst className="h-4 w-4" />
+              </button>
+              <button
+                onClick={() => jumpToPly(activePly - 1)}
+                disabled={activePly === 0 || mode === 'play'}
+                title="Previous move (←)"
+                className="flex h-10 w-12 items-center justify-center text-[var(--cds-text-primary)] transition hover:bg-[var(--cds-layer-hover-01)] disabled:text-[var(--cds-text-disabled)] disabled:hover:bg-transparent"
+              >
+                <ChevronLeft className="h-5 w-5" />
+              </button>
+              <button
+                onClick={() => jumpToPly(activePly + 1)}
+                disabled={activePly >= maxPly || mode === 'drill' || mode === 'play'}
+                title="Next move (→ or Space)"
+                className="flex h-10 w-12 items-center justify-center text-[var(--cds-text-primary)] transition hover:bg-[var(--cds-layer-hover-01)] disabled:text-[var(--cds-text-disabled)] disabled:hover:bg-transparent"
+              >
+                <ChevronRight className="h-5 w-5" />
+              </button>
+              <button
+                onClick={() => jumpToPly(maxPly)}
+                disabled={activePly >= maxPly || mode === 'drill' || mode === 'play'}
+                title="End of line (End)"
+                className="flex h-10 w-10 items-center justify-center text-[var(--cds-text-primary)] transition hover:bg-[var(--cds-layer-hover-01)] disabled:text-[var(--cds-text-disabled)] disabled:hover:bg-transparent"
+              >
+                <ChevronLast className="h-4 w-4" />
+              </button>
             </div>
 
-            {/* Carbon Flat Control Toolbar (40px height, 0px radius, Layer 01) */}
-            <div className="mt-2 flex items-stretch justify-between border border-[var(--cds-border-subtle)] bg-[var(--cds-layer-01)]">
-              <div className="flex items-stretch divide-x divide-[var(--cds-border-subtle)]">
+            <div className="flex items-stretch">
+              {mode === 'drill' && !drillStats.completed && (
                 <button
-                  onClick={() => jumpToPly(0)}
-                  disabled={activePly === 0 || mode === 'play'}
-                  title="Start position (Home)"
-                  className="flex h-10 w-10 items-center justify-center text-[var(--cds-text-primary)] transition hover:bg-[var(--cds-layer-hover-01)] disabled:text-[var(--cds-text-disabled)] disabled:hover:bg-transparent"
+                  onClick={handleRequestHint}
+                  className="flex h-10 items-center gap-1.5 bg-[#0f62fe] px-3.5 text-[13px] text-[#ffffff] transition hover:bg-[#0353e9]"
                 >
-                  <ChevronFirst className="h-4 w-4" />
+                  <Lightbulb className="h-3.5 w-3.5" />
+                  <span>Hint</span>
                 </button>
-                <button
-                  onClick={() => jumpToPly(activePly - 1)}
-                  disabled={activePly === 0 || mode === 'play'}
-                  title="Previous move (Left Arrow)"
-                  className="flex h-10 w-12 items-center justify-center text-[var(--cds-text-primary)] transition hover:bg-[var(--cds-layer-hover-01)] disabled:text-[var(--cds-text-disabled)] disabled:hover:bg-transparent"
-                >
-                  <ChevronLeft className="h-5 w-5" />
-                </button>
-                <button
-                  onClick={() => jumpToPly(activePly + 1)}
-                  disabled={activePly >= maxPly || mode === 'drill' || mode === 'play'}
-                  title="Next move (Right Arrow)"
-                  className="flex h-10 w-12 items-center justify-center text-[var(--cds-text-primary)] transition hover:bg-[var(--cds-layer-hover-01)] disabled:text-[var(--cds-text-disabled)] disabled:hover:bg-transparent"
-                >
-                  <ChevronRight className="h-5 w-5" />
-                </button>
-                <button
-                  onClick={() => jumpToPly(maxPly)}
-                  disabled={activePly >= maxPly || mode === 'drill' || mode === 'play'}
-                  title="End of line (End)"
-                  className="flex h-10 w-10 items-center justify-center text-[var(--cds-text-primary)] transition hover:bg-[var(--cds-layer-hover-01)] disabled:text-[var(--cds-text-disabled)] disabled:hover:bg-transparent"
-                >
-                  <ChevronLast className="h-4 w-4" />
-                </button>
-              </div>
+              )}
 
-              <div className="flex items-stretch">
-                {mode === 'drill' && !drillStats.completed && (
-                  <button
-                    onClick={handleRequestHint}
-                    className="flex h-10 items-center gap-1.5 bg-[#0f62fe] px-3.5 text-[13px] text-[#ffffff] transition hover:bg-[#0353e9]"
-                  >
-                    <Lightbulb className="h-3.5 w-3.5" />
-                    <span>Hint</span>
-                  </button>
-                )}
-
-                <button
-                  onClick={() => {
-                    if (mode === 'drill') {
-                      setCurrentPly(0);
-                      setDrillStats(INITIAL_DRILL_STATS);
-                      setHintLevel(0);
-                    } else if (mode === 'play' || mode === 'explorer') {
-                      setCustomHistory([]);
-                      setCustomPly(0);
-                    } else {
-                      setCurrentPly(0);
-                    }
-                  }}
-                  title="Reset board"
-                  className="flex h-10 items-center gap-1.5 border-l border-[var(--cds-border-subtle)] px-3.5 text-[13px] text-[var(--cds-text-primary)] transition hover:bg-[var(--cds-layer-hover-01)]"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">Reset</span>
-                </button>
-              </div>
+              <button
+                onClick={() => {
+                  if (mode === 'drill') {
+                    setCurrentPly(0);
+                    setDrillStats(INITIAL_DRILL_STATS);
+                    setHintLevel(0);
+                  } else if (mode === 'play' || mode === 'explorer') {
+                    setCustomHistory([]);
+                    setCustomPly(0);
+                  } else {
+                    setCurrentPly(0);
+                  }
+                }}
+                title="Reset board"
+                className="flex h-10 items-center gap-1.5 border-l border-[var(--cds-border-subtle)] px-3.5 text-[13px] text-[var(--cds-text-primary)] transition hover:bg-[var(--cds-layer-hover-01)]"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>Reset</span>
+              </button>
             </div>
           </div>
         </section>
 
-        {/* Right Coach & Stockfish Panel */}
-        <aside className="border-t border-[var(--cds-border-subtle)] bg-[var(--cds-background)] p-4 lg:sticky lg:top-12 lg:h-[calc(100vh-3rem)] lg:border-l lg:border-t-0">
+        {/* Right: Focused, Tabbed Coach Studio */}
+        <section className="mx-auto w-full max-w-[560px] lg:max-w-none">
           <CoachPanel
             mode={mode}
             variation={selectedVariation}
@@ -882,6 +866,7 @@ export default function App() {
             onPlayUci={handlePlayUci}
             onSetBotElo={setBotElo}
             onStartPlayFromHere={() => handleSwitchMode('play')}
+            onStartDrillCurrent={() => handleSwitchMode('drill')}
             onRestartDrill={() => {
               setCurrentPly(0);
               setDrillStats(INITIAL_DRILL_STATS);
@@ -889,25 +874,26 @@ export default function App() {
             }}
             onNextVariation={handleNextVariation}
             onRequestHint={handleRequestHint}
+            onOpenCatalog={() => setCatalogOpen(true)}
           />
-        </aside>
+        </section>
       </main>
 
-      {/* Mobile Repertoire Slide-Over Panel (Carbon Overlay) */}
-      {mobileDrawerOpen && (
-        <div className="fixed inset-0 z-50 flex lg:hidden">
+      {/* Clean Slide-Over Variations Catalog Drawer (Works on both Desktop & Mobile) */}
+      {catalogOpen && (
+        <div className="fixed inset-0 z-50 flex">
           <div
-            className="fixed inset-0 bg-[#161616]/60"
-            onClick={() => setMobileDrawerOpen(false)}
+            className="fixed inset-0 bg-[#161616]/55"
+            onClick={() => setCatalogOpen(false)}
           />
-          <div className="relative z-10 flex h-full w-[86vw] max-w-sm flex-col bg-[var(--cds-background)] shadow-[0_2px_6px_rgba(0,0,0,0.3)]">
+          <div className="relative z-10 flex h-full w-[90vw] max-w-[380px] flex-col bg-[var(--cds-background)] shadow-[0_2px_6px_rgba(0,0,0,0.3)]">
             <div className="flex h-12 items-center justify-between bg-[#161616] px-4 text-[#ffffff]">
               <span className="text-[14px] font-semibold tracking-[0.16px]">
                 London Variations ({VARIATIONS.length})
               </span>
               <button
-                onClick={() => setMobileDrawerOpen(false)}
-                aria-label="Close variations menu"
+                onClick={() => setCatalogOpen(false)}
+                aria-label="Close variations catalog"
                 className="flex h-12 w-12 -mr-4 items-center justify-center text-[#f4f4f4] hover:bg-[#262626]"
               >
                 <X className="h-5 w-5" />
