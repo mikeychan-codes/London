@@ -1,16 +1,21 @@
 import React, { useState } from 'react';
 import { BookMoveEntry, Variation } from '../data/repertoire';
 import { EngineState, formatEval } from '../utils/stockfish';
+import { MoveQuality } from '../utils/coaching';
 import {
   AlertTriangle,
   ArrowRight,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Copy,
   Cpu,
   Dumbbell,
   Lightbulb,
   RotateCcw,
+  Shuffle,
+  Undo2,
 } from 'lucide-react';
 
 export type AppMode = 'learn' | 'drill' | 'explorer' | 'play';
@@ -29,18 +34,24 @@ interface CoachPanelProps {
   variation: Variation;
   currentPly: number;
   historySan: string[];
+  fen: string;
   bookMoves: BookMoveEntry[];
   engineEnabled: boolean;
   engineState: EngineState;
+  lastMoveQuality: MoveQuality | null;
   drillStats: DrillStats;
+  gauntletMode: boolean;
   botElo: number;
   botThinking: boolean;
+  canUndoPlay: boolean;
   gameStatusText: string | null;
   onToggleEngine: () => void;
+  onToggleGauntlet: (enabled: boolean) => void;
   onJumpToPly: (ply: number) => void;
   onPlaySan: (san: string) => void;
   onPlayUci: (uci: string) => void;
   onSetBotElo: (elo: number) => void;
+  onUndoPlay: () => void;
   onStartPlayFromHere: () => void;
   onStartDrillCurrent: () => void;
   onRestartDrill: () => void;
@@ -64,18 +75,24 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
   variation,
   currentPly,
   historySan,
+  fen,
   bookMoves,
   engineEnabled,
   engineState,
+  lastMoveQuality,
   drillStats,
+  gauntletMode,
   botElo,
   botThinking,
+  canUndoPlay,
   gameStatusText,
   onToggleEngine,
+  onToggleGauntlet,
   onJumpToPly,
   onPlaySan,
   onPlayUci,
   onSetBotElo,
+  onUndoPlay,
   onStartPlayFromHere,
   onStartDrillCurrent,
   onRestartDrill,
@@ -85,6 +102,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState<PanelTab>('coach');
   const [showPlans, setShowPlans] = useState<boolean>(false);
+  const [copiedType, setCopiedType] = useState<'pgn' | 'fen' | null>(null);
 
   const activeMove =
     (mode === 'learn' || mode === 'drill') && currentPly > 0
@@ -98,7 +116,10 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
 
   const totalPlies = variation.moves.length;
   const learnComplete = mode === 'learn' && currentPly >= totalPlies;
-  const progressPct = totalPlies > 0 ? Math.round((Math.min(currentPly, totalPlies) / totalPlies) * 100) : 0;
+  const progressPct =
+    totalPlies > 0 ? Math.round((Math.min(currentPly, totalPlies) / totalPlies) * 100) : 0;
+
+  const hideTitleInGauntlet = mode === 'drill' && gauntletMode && currentPly < 6 && !drillStats.completed;
 
   const movePairs: {
     moveNumber: number;
@@ -126,6 +147,17 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
 
   const topEval = formatEval(engineState.lines[0]);
 
+  const copyText = (text: string, type: 'pgn' | 'fen') => {
+    navigator.clipboard?.writeText(text).then(() => {
+      setCopiedType(type);
+      window.setTimeout(() => setCopiedType(null), 1600);
+    }).catch(() => {});
+  };
+
+  const pgnString = movePairs
+    .map((p) => `${p.moveNumber}. ${p.white ?? ''}${p.black ? ` ${p.black}` : ''}`)
+    .join(' ');
+
   return (
     <div className="flex flex-col bg-[var(--cds-background)]">
       {/* Compact Variation Header + Switcher */}
@@ -133,10 +165,10 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <span className="rounded-[24px] bg-[var(--cds-tag-blue-bg)] px-2.5 py-0.5 cds-mono text-[11px] text-[var(--cds-tag-blue-text)]">
-              {variation.eco}
+              {hideTitleInGauntlet ? '???' : variation.eco}
             </span>
             <span className="cds-caption text-[var(--cds-text-secondary)]">
-              {variation.difficulty}
+              {hideTitleInGauntlet ? 'Blind Recognition' : variation.difficulty}
             </span>
           </div>
 
@@ -150,11 +182,17 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
         </div>
 
         <h2 className="cds-display mt-2 text-[28px] leading-[1.18] text-[var(--cds-text-primary)] sm:text-[32px]">
-          {mode === 'explorer' ? 'Opening Explorer' : variation.name}
+          {mode === 'explorer'
+            ? 'Opening Explorer'
+            : hideTitleInGauntlet
+            ? 'Random Opponent Gauntlet'
+            : variation.name}
         </h2>
         <p className="mt-1 cds-body-short text-[var(--cds-text-secondary)]">
           {mode === 'explorer'
-            ? 'Play any move on the board to see London book theory and Stockfish lines.'
+            ? 'Play any move to see London book theory and real-time Stockfish grading.'
+            : hideTitleInGauntlet
+            ? 'Identify Black’s response and play the exact London System refutation.'
             : variation.subtitle}
         </p>
 
@@ -225,7 +263,6 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
           {/* LEARN MODE */}
           {mode === 'learn' && (
             <>
-              {/* Single Crystal-Clear Focus Card */}
               <div className="bg-[var(--cds-layer-01)] p-5">
                 {activeMove ? (
                   <>
@@ -260,7 +297,6 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
                   </>
                 )}
 
-                {/* Clear Primary Action */}
                 <div className="mt-5">
                   {nextExpectedMove ? (
                     <div className="space-y-2">
@@ -275,14 +311,14 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
                         <ArrowRight className="h-4 w-4" />
                       </button>
                       <p className="cds-caption text-[var(--cds-text-secondary)]">
-                        Tip: You can also play <span className="cds-mono font-semibold">{nextExpectedMove.san}</span> directly on the board, or press <span className="cds-mono">Space</span>.
+                        Play <span className="cds-mono font-semibold">{nextExpectedMove.san}</span> on the board, press <span className="cds-mono">Space</span>, or press <span className="cds-mono">P</span> for auto-play.
                       </p>
                     </div>
                   ) : learnComplete ? (
-                    <div className="space-y-2">
+                    <div className="space-y-3">
                       <div className="flex items-center gap-2 text-[14px] font-semibold text-[var(--cds-support-success)]">
                         <CheckCircle2 className="h-4 w-4" />
-                        Line complete — ready to lock it into memory?
+                        Line complete — lock it into muscle memory
                       </div>
                       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                         <button
@@ -305,7 +341,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
                 </div>
               </div>
 
-              {/* Clean Collapsible Strategy & Trap Accordion (Zero Clutter) */}
+              {/* Collapsible Strategy & Trap Accordion */}
               <div className="border-t border-b border-[var(--cds-border-subtle)]">
                 <button
                   onClick={() => setShowPlans((s) => !s)}
@@ -349,6 +385,31 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
           {/* DRILL MODE */}
           {mode === 'drill' && (
             <div className="space-y-4">
+              {/* Single Line vs Random Opponent Gauntlet Toggle */}
+              <div className="grid grid-cols-2 gap-[1px] border border-[var(--cds-border-subtle)] bg-[var(--cds-border-subtle)]">
+                <button
+                  onClick={() => onToggleGauntlet(false)}
+                  className={`h-9 text-[13px] tracking-[0.16px] transition ${
+                    !gauntletMode
+                      ? 'bg-[#161616] font-semibold text-[#ffffff]'
+                      : 'bg-[var(--cds-layer-01)] text-[var(--cds-text-secondary)] hover:text-[var(--cds-text-primary)]'
+                  }`}
+                >
+                  Single variation
+                </button>
+                <button
+                  onClick={() => onToggleGauntlet(true)}
+                  className={`flex h-9 items-center justify-center gap-1.5 text-[13px] tracking-[0.16px] transition ${
+                    gauntletMode
+                      ? 'bg-[#0f62fe] font-semibold text-[#ffffff]'
+                      : 'bg-[var(--cds-layer-01)] text-[var(--cds-text-secondary)] hover:text-[var(--cds-text-primary)]'
+                  }`}
+                >
+                  <Shuffle className="h-3.5 w-3.5" />
+                  <span>Random gauntlet</span>
+                </button>
+              </div>
+
               {/* Clean 3-Stat Strip */}
               <div className="grid grid-cols-3 gap-[1px] border border-[var(--cds-border-subtle)] bg-[var(--cds-border-subtle)]">
                 <div className="bg-[var(--cds-layer-01)] p-3">
@@ -375,17 +436,19 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
                 <div className="border-l-[3px] border-l-[var(--cds-support-success)] bg-[var(--cds-layer-01)] p-5">
                   <div className="flex items-center gap-2 text-[16px] font-semibold text-[var(--cds-support-success)]">
                     <CheckCircle2 className="h-5 w-5" />
-                    Variation mastered ({accuracy}% accuracy)
+                    {variation.name} mastered ({accuracy}%)
                   </div>
                   <p className="mt-2 cds-body-short text-[var(--cds-text-secondary)]">
-                    Move to the next London variation or practice converting this exact position against Stockfish.
+                    {gauntletMode
+                      ? 'Ready for the next surprise Black defense?'
+                      : 'Advance to the next variation or spar against Stockfish from here.'}
                   </p>
                   <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
                     <button
                       onClick={onNextVariation}
                       className="flex h-12 items-center justify-between bg-[var(--cds-button-primary)] px-4 text-[14px] text-[#ffffff] transition hover:bg-[var(--cds-button-primary-hover)]"
                     >
-                      <span>Next variation</span>
+                      <span>{gauntletMode ? 'Next surprise line' : 'Next variation'}</span>
                       <ArrowRight className="h-4 w-4" />
                     </button>
                     <button
@@ -443,44 +506,70 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
 
           {/* EXPLORER MODE */}
           {mode === 'explorer' && (
-            <div className="space-y-3">
-              <div className="cds-caption font-semibold uppercase text-[var(--cds-text-secondary)]">
-                London book moves from here
-              </div>
-              {bookMoves.length > 0 ? (
-                <div className="divide-y divide-[var(--cds-border-subtle)] border border-[var(--cds-border-subtle)]">
-                  {bookMoves.map((bm) => (
-                    <button
-                      key={bm.san}
-                      onClick={() => onPlaySan(bm.san)}
-                      className="flex w-full items-start justify-between gap-3 bg-[var(--cds-layer-01)] p-3.5 text-left transition hover:bg-[var(--cds-layer-hover-01)]"
+            <div className="space-y-4">
+              {/* Live Stockfish Move Quality Verdict */}
+              {lastMoveQuality && (
+                <div
+                  style={{ borderLeftColor: lastMoveQuality.color }}
+                  className="border-l-[3px] bg-[var(--cds-layer-01)] p-4"
+                >
+                  <div className="flex items-center gap-2">
+                    <span
+                      style={{ backgroundColor: lastMoveQuality.color }}
+                      className="inline-flex h-5 min-w-[22px] items-center justify-center px-1.5 cds-mono text-[11px] font-semibold text-[#ffffff]"
                     >
-                      <div className="min-w-0">
-                        <span className="cds-mono text-[15px] font-semibold text-[var(--cds-link-primary)]">
-                          {bm.san}
-                        </span>
-                        <p className="mt-1 line-clamp-2 cds-caption text-[var(--cds-text-secondary)]">
-                          {bm.comment}
-                        </p>
-                      </div>
-                      <span className="shrink-0 rounded-[24px] bg-[var(--cds-tag-gray-bg)] px-2.5 py-0.5 cds-mono text-[11px] text-[var(--cds-tag-gray-text)]">
-                        {bm.variationNames.length} {bm.variationNames.length === 1 ? 'line' : 'lines'}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              ) : (
-                <div className="bg-[var(--cds-layer-01)] p-4 cds-body-short text-[var(--cds-text-secondary)]">
-                  Out of opening book. Switch to the{' '}
-                  <button
-                    onClick={() => setActiveTab('engine')}
-                    className="font-semibold text-[var(--cds-link-primary)] underline"
-                  >
-                    Stockfish tab
-                  </button>{' '}
-                  to inspect top engine moves.
+                      {lastMoveQuality.symbol}
+                    </span>
+                    <span className="text-[14px] font-semibold text-[var(--cds-text-primary)]">
+                      {lastMoveQuality.label}
+                    </span>
+                  </div>
+                  <p className="mt-1.5 cds-body-short text-[var(--cds-text-secondary)]">
+                    {lastMoveQuality.summary}
+                  </p>
                 </div>
               )}
+
+              <div className="space-y-2">
+                <div className="cds-caption font-semibold uppercase text-[var(--cds-text-secondary)]">
+                  London book moves from here
+                </div>
+                {bookMoves.length > 0 ? (
+                  <div className="divide-y divide-[var(--cds-border-subtle)] border border-[var(--cds-border-subtle)]">
+                    {bookMoves.map((bm) => (
+                      <button
+                        key={bm.san}
+                        onClick={() => onPlaySan(bm.san)}
+                        className="flex w-full items-start justify-between gap-3 bg-[var(--cds-layer-01)] p-3.5 text-left transition hover:bg-[var(--cds-layer-hover-01)]"
+                      >
+                        <div className="min-w-0">
+                          <span className="cds-mono text-[15px] font-semibold text-[var(--cds-link-primary)]">
+                            {bm.san}
+                          </span>
+                          <p className="mt-1 line-clamp-2 cds-caption text-[var(--cds-text-secondary)]">
+                            {bm.comment}
+                          </p>
+                        </div>
+                        <span className="shrink-0 rounded-[24px] bg-[var(--cds-tag-gray-bg)] px-2.5 py-0.5 cds-mono text-[11px] text-[var(--cds-tag-gray-text)]">
+                          {bm.variationNames.length}{' '}
+                          {bm.variationNames.length === 1 ? 'line' : 'lines'}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="bg-[var(--cds-layer-01)] p-4 cds-body-short text-[var(--cds-text-secondary)]">
+                    Out of London opening book. Open the{' '}
+                    <button
+                      onClick={() => setActiveTab('engine')}
+                      className="font-semibold text-[var(--cds-link-primary)] underline"
+                    >
+                      Stockfish tab
+                    </button>{' '}
+                    to inspect top engine continuations.
+                  </div>
+                )}
+              </div>
             </div>
           )}
 
@@ -527,20 +616,46 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
                   {botThinking && <span className="h-2.5 w-2.5 animate-ping bg-[#0f62fe]" />}
                 </div>
               )}
+
+              <button
+                onClick={onUndoPlay}
+                disabled={!canUndoPlay || botThinking}
+                className="flex h-10 w-full items-center justify-between bg-[var(--cds-button-secondary)] px-4 text-[14px] text-[#ffffff] transition hover:bg-[var(--cds-button-secondary-hover)] disabled:opacity-40"
+              >
+                <span>Take back last move</span>
+                <Undo2 className="h-4 w-4" />
+              </button>
             </div>
           )}
         </div>
       )}
 
-      {/* TAB 2: CLEAN MOVE LIST */}
+      {/* TAB 2: CLEAN MOVE LIST + PGN/FEN EXPORT */}
       {activeTab === 'moves' && (
-        <div className="pt-4">
+        <div className="pt-4 space-y-3">
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => copyText(pgnString, 'pgn')}
+              className="flex h-9 flex-1 items-center justify-center gap-1.5 border border-[var(--cds-border-subtle)] bg-[var(--cds-layer-01)] px-3 cds-caption font-semibold text-[var(--cds-text-primary)] transition hover:bg-[var(--cds-layer-hover-01)]"
+            >
+              {copiedType === 'pgn' ? <Check className="h-3.5 w-3.5 text-[#24a148]" /> : <Copy className="h-3.5 w-3.5" />}
+              <span>{copiedType === 'pgn' ? 'PGN copied' : 'Copy PGN'}</span>
+            </button>
+            <button
+              onClick={() => copyText(fen, 'fen')}
+              className="flex h-9 flex-1 items-center justify-center gap-1.5 border border-[var(--cds-border-subtle)] bg-[var(--cds-layer-01)] px-3 cds-caption font-semibold text-[var(--cds-text-primary)] transition hover:bg-[var(--cds-layer-hover-01)]"
+            >
+              {copiedType === 'fen' ? <Check className="h-3.5 w-3.5 text-[#24a148]" /> : <Copy className="h-3.5 w-3.5" />}
+              <span>{copiedType === 'fen' ? 'FEN copied' : 'Copy FEN'}</span>
+            </button>
+          </div>
+
           {movePairs.length === 0 ? (
             <div className="bg-[var(--cds-layer-01)] p-4 cds-body-short text-[var(--cds-text-secondary)]">
               Starting position — play a move or step forward.
             </div>
           ) : (
-            <div className="max-h-[420px] overflow-y-auto border border-[var(--cds-border-subtle)]">
+            <div className="max-h-[400px] overflow-y-auto border border-[var(--cds-border-subtle)]">
               <div className="grid grid-cols-[44px_1fr_1fr] divide-y divide-[var(--cds-border-subtle)] cds-mono text-[14px]">
                 {movePairs.map((pair) => (
                   <React.Fragment key={pair.moveNumber}>

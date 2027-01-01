@@ -2,6 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import { Chess, Square } from 'chess.js';
 import { ChessPiece } from './ChessPieces';
 import { ArrowColor } from '../data/repertoire';
+import { MoveQuality } from '../utils/coaching';
 
 export type BoardThemeId = 'carbon' | 'walnut' | 'emerald' | 'marble';
 
@@ -73,6 +74,7 @@ interface ChessBoardProps {
   interactive?: boolean;
   allowedColor?: 'w' | 'b' | 'both';
   lastMove?: { from: string; to: string } | null;
+  moveBadge?: { square: string; quality: MoveQuality } | null;
   arrows?: BoardArrow[];
   hintSquare?: string | null;
   feedback?: { type: 'correct' | 'wrong'; square: string } | null;
@@ -82,20 +84,32 @@ interface ChessBoardProps {
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'] as const;
 const RANKS = ['8', '7', '6', '5', '4', '3', '2', '1'] as const;
 
-// IBM Carbon support palette for board arrows
 const ARROW_COLORS: Record<ArrowColor, string> = {
-  green: 'rgba(36, 161, 72, 0.88)', // Carbon Green 50
-  amber: 'rgba(241, 194, 27, 0.92)', // Carbon Yellow 30
-  sky: 'rgba(15, 98, 254, 0.88)', // IBM Blue 60
-  rose: 'rgba(218, 30, 40, 0.88)', // Carbon Red 60
+  green: 'rgba(36, 161, 72, 0.88)',
+  amber: 'rgba(241, 194, 27, 0.92)',
+  sky: 'rgba(15, 98, 254, 0.88)',
+  rose: 'rgba(218, 30, 40, 0.88)',
 };
 
-function squareToCoords(sq: string, flipped: boolean): { x: number; y: number } {
+function squareToGrid(sq: string, flipped: boolean): { col: number; row: number } {
   const fileIdx = sq.charCodeAt(0) - 97;
   const rankIdx = 8 - parseInt(sq[1], 10);
-  const col = flipped ? 7 - fileIdx : fileIdx;
-  const row = flipped ? 7 - rankIdx : rankIdx;
+  return {
+    col: flipped ? 7 - fileIdx : fileIdx,
+    row: flipped ? 7 - rankIdx : rankIdx,
+  };
+}
+
+function squareToCoords(sq: string, flipped: boolean): { x: number; y: number } {
+  const { col, row } = squareToGrid(sq, flipped);
   return { x: col * 100 + 50, y: row * 100 + 50 };
+}
+
+interface TrackedPiece {
+  id: string;
+  square: string;
+  type: 'p' | 'n' | 'b' | 'r' | 'q' | 'k';
+  color: 'w' | 'b';
 }
 
 export const ChessBoard: React.FC<ChessBoardProps> = ({
@@ -105,6 +119,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
   interactive = true,
   allowedColor = 'both',
   lastMove = null,
+  moveBadge = null,
   arrows = [],
   hintSquare = null,
   feedback = null,
@@ -112,8 +127,17 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
 }) => {
   const theme = BOARD_THEMES[themeId] ?? BOARD_THEMES.carbon;
   const boardRef = useRef<HTMLDivElement | null>(null);
+  const prevPiecesRef = useRef<TrackedPiece[]>([]);
+  const nextUidRef = useRef<number>(1);
+
   const [selectedSquare, setSelectedSquare] = useState<string | null>(null);
-  const [pendingPromotion, setPendingPromotion] = useState<{ from: string; to: string; color: 'w' | 'b' } | null>(null);
+  const [userArrows, setUserArrows] = useState<BoardArrow[]>([]);
+  const [rightDragFrom, setRightDragFrom] = useState<string | null>(null);
+  const [pendingPromotion, setPendingPromotion] = useState<{
+    from: string;
+    to: string;
+    color: 'w' | 'b';
+  } | null>(null);
   const [dragging, setDragging] = useState<{
     square: string;
     piece: { type: 'p' | 'n' | 'b' | 'r' | 'q' | 'k'; color: 'w' | 'b' };
@@ -131,6 +155,67 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
       return new Chess();
     }
   }, [fen]);
+
+  // Stable piece identity tracking for silky 60fps CSS translate3d gliding!
+  const trackedPieces = useMemo<TrackedPiece[]>(() => {
+    const board = chess.board();
+    const currentRaw: Omit<TrackedPiece, 'id'>[] = [];
+    for (let r = 0; r < 8; r++) {
+      for (let c = 0; c < 8; c++) {
+        const p = board[r][c];
+        if (p) {
+          currentRaw.push({ square: p.square, type: p.type, color: p.color });
+        }
+      }
+    }
+
+    const prev = prevPiecesRef.current;
+    const usedPrevIds = new Set<string>();
+    const assigned = new Map<string, TrackedPiece>();
+
+    // Pass 1: exact same square + type + color (stationary pieces keep identity)
+    for (const p of currentRaw) {
+      const match = prev.find(
+        (old) =>
+          !usedPrevIds.has(old.id) &&
+          old.square === p.square &&
+          old.type === p.type &&
+          old.color === p.color
+      );
+      if (match) {
+        usedPrevIds.add(match.id);
+        assigned.set(p.square, { ...p, id: match.id });
+      }
+    }
+
+    // Pass 2: moved pieces (match same type + color by closest Manhattan distance)
+    for (const p of currentRaw) {
+      if (assigned.has(p.square)) continue;
+      const candidates = prev.filter(
+        (old) => !usedPrevIds.has(old.id) && old.type === p.type && old.color === p.color
+      );
+      if (candidates.length > 0) {
+        const pCol = p.square.charCodeAt(0);
+        const pRow = parseInt(p.square[1], 10);
+        candidates.sort((a, b) => {
+          const da = Math.abs(a.square.charCodeAt(0) - pCol) + Math.abs(parseInt(a.square[1], 10) - pRow);
+          const db = Math.abs(b.square.charCodeAt(0) - pCol) + Math.abs(parseInt(b.square[1], 10) - pRow);
+          return da - db;
+        });
+        const best = candidates[0];
+        usedPrevIds.add(best.id);
+        assigned.set(p.square, { ...p, id: best.id });
+      } else {
+        // Newly promoted piece or initial render
+        const id = `${p.color}${p.type}-${nextUidRef.current++}`;
+        assigned.set(p.square, { ...p, id });
+      }
+    }
+
+    const result = Array.from(assigned.values());
+    prevPiecesRef.current = result;
+    return result;
+  }, [chess]);
 
   const legalMovesForSelected = useMemo(() => {
     if (!selectedSquare) return [];
@@ -206,7 +291,18 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
   };
 
   const handlePointerDown = (e: React.PointerEvent, square: string) => {
-    if (e.button !== 0 || pendingPromotion) return;
+    if (pendingPromotion) return;
+
+    // Right-click arrow drawing on desktop
+    if (e.button === 2) {
+      setRightDragFrom(square);
+      return;
+    }
+
+    if (e.button !== 0) return;
+
+    if (userArrows.length > 0) setUserArrows([]);
+
     const piece = chess.get(square as Square);
 
     if (selectedSquare && legalTargetMap.has(square)) {
@@ -247,6 +343,21 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
   };
 
   const handlePointerUp = (e: React.PointerEvent) => {
+    if (e.button === 2 && rightDragFrom) {
+      const targetSquare = getSquareFromPoint(e.clientX, e.clientY);
+      if (targetSquare && targetSquare !== rightDragFrom) {
+        setUserArrows((prev) => {
+          const exists = prev.some((a) => a.from === rightDragFrom && a.to === targetSquare);
+          if (exists) {
+            return prev.filter((a) => !(a.from === rightDragFrom && a.to === targetSquare));
+          }
+          return [...prev, { from: rightDragFrom, to: targetSquare, color: 'amber' }];
+        });
+      }
+      setRightDragFrom(null);
+      return;
+    }
+
     if (!dragging) return;
     const { square: from, moved } = dragging;
     setDragging(null);
@@ -261,18 +372,23 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
 
   const displayRanks = flipped ? [...RANKS].reverse() : RANKS;
   const displayFiles = flipped ? [...FILES].reverse() : FILES;
+  const allArrows = [...arrows, ...userArrows];
 
   return (
     <div
       ref={boardRef}
+      onContextMenu={(e) => e.preventDefault()}
       className={`relative aspect-square w-full select-none overflow-hidden border border-[var(--cds-border-subtle)] touch-none ${
         feedback?.type === 'wrong' ? 'animate-shake' : ''
       }`}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
-      onPointerCancel={() => setDragging(null)}
+      onPointerCancel={() => {
+        setDragging(null);
+        setRightDragFrom(null);
+      }}
     >
-      {/* 8x8 Grid */}
+      {/* 8x8 Square Background Grid */}
       <div className="grid h-full w-full grid-cols-8 grid-rows-8">
         {displayRanks.map((rank, rIdx) =>
           displayFiles.map((file, cIdx) => {
@@ -280,7 +396,6 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
             const fileOriginal = FILES.indexOf(file);
             const rankOriginal = RANKS.indexOf(rank);
             const isLight = (fileOriginal + rankOriginal) % 2 === 0;
-            const piece = chess.get(square as Square);
 
             const isSelected = selectedSquare === square;
             const isLastMove = lastMove?.from === square || lastMove?.to === square;
@@ -289,7 +404,6 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
             const isCheckKing = checkKingSquare === square;
             const isHint = hintSquare === square;
             const isFeedbackSq = feedback?.square === square;
-            const isBeingDragged = dragging?.moved && dragging.square === square;
 
             let bgColor = isLight ? theme.light : theme.dark;
             if (isLastMove) {
@@ -303,17 +417,14 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                 style={{ backgroundColor: bgColor }}
                 className="relative flex items-center justify-center cursor-pointer"
               >
-                {/* Selected highlight (Carbon Blue 60 inset focus) */}
                 {isSelected && (
                   <div className="pointer-events-none absolute inset-0 bg-[#0f62fe]/25 ring-2 ring-inset ring-[#0f62fe]" />
                 )}
 
-                {/* Hint highlight */}
                 {isHint && (
                   <div className="pointer-events-none absolute inset-0 bg-[#24a148]/30 ring-2 ring-inset ring-[#24a148]" />
                 )}
 
-                {/* Check glow (Carbon Red 60) */}
                 {isCheckKing && (
                   <div
                     className="pointer-events-none absolute inset-0"
@@ -324,7 +435,6 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                   />
                 )}
 
-                {/* Move feedback flash */}
                 {isFeedbackSq && feedback?.type === 'correct' && (
                   <div className="pointer-events-none absolute inset-0 bg-[#24a148]/35 ring-2 ring-inset ring-[#24a148]" />
                 )}
@@ -332,22 +442,13 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                   <div className="pointer-events-none absolute inset-0 bg-[#da1e28]/45 ring-2 ring-inset ring-[#da1e28]" />
                 )}
 
-                {/* Legal move dot or capture ring */}
                 {isLegalTarget && !isLegalCapture && (
-                  <div className="pointer-events-none z-10 h-[28%] w-[28%] rounded-full bg-[#161616]/28" />
+                  <div className="pointer-events-none z-20 h-[28%] w-[28%] rounded-full bg-[#161616]/28" />
                 )}
                 {isLegalTarget && isLegalCapture && (
-                  <div className="pointer-events-none absolute inset-[6%] z-10 rounded-full border-[5px] border-[#161616]/32" />
+                  <div className="pointer-events-none absolute inset-[6%] z-20 rounded-full border-[5px] border-[#161616]/32" />
                 )}
 
-                {/* Piece */}
-                {piece && !isBeingDragged && (
-                  <div className="relative z-10 h-[86%] w-[86%]">
-                    <ChessPiece type={piece.type} color={piece.color} />
-                  </div>
-                )}
-
-                {/* Coordinates */}
                 {cIdx === 0 && (
                   <span
                     style={{ color: isLight ? theme.coordLight : theme.coordDark }}
@@ -370,8 +471,57 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
         )}
       </div>
 
+      {/* 60fps GPU-Accelerated Animated Piece Layer */}
+      <div className="pointer-events-none absolute inset-0 z-10">
+        {trackedPieces.map((p) => {
+          const isBeingDragged = dragging?.moved && dragging.square === p.square;
+          if (isBeingDragged) return null;
+          const { col, row } = squareToGrid(p.square, flipped);
+          return (
+            <div
+              key={p.id}
+              style={{
+                width: '12.5%',
+                height: '12.5%',
+                transform: `translate3d(${col * 100}%, ${row * 100}%, 0)`,
+                transition: 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1)',
+                willChange: 'transform',
+              }}
+              className="absolute left-0 top-0 flex items-center justify-center"
+            >
+              <div className="h-[86%] w-[86%]">
+                <ChessPiece type={p.type} color={p.color} />
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Move Quality Badge on Destination Square (★, ✓, ?!, ?, ??) */}
+      {moveBadge && (
+        <div
+          style={{
+            width: '12.5%',
+            height: '12.5%',
+            transform: (() => {
+              const { col, row } = squareToGrid(moveBadge.square, flipped);
+              return `translate3d(${col * 100}%, ${row * 100}%, 0)`;
+            })(),
+          }}
+          className="pointer-events-none absolute left-0 top-0 z-30"
+        >
+          <span
+            style={{ backgroundColor: moveBadge.quality.color }}
+            title={`${moveBadge.quality.label}: ${moveBadge.quality.summary}`}
+            className="absolute right-0.5 top-0.5 flex h-5 min-w-[20px] items-center justify-center px-1 cds-mono text-[10px] font-semibold text-[#ffffff] shadow-[0_1px_3px_rgba(0,0,0,0.45)]"
+          >
+            {moveBadge.quality.symbol}
+          </span>
+        </div>
+      )}
+
       {/* SVG Arrows Overlay */}
-      {arrows.length > 0 && (
+      {allArrows.length > 0 && (
         <svg
           viewBox="0 0 800 800"
           className="pointer-events-none absolute inset-0 z-20 h-full w-full"
@@ -391,7 +541,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
               </marker>
             ))}
           </defs>
-          {arrows.map((arrow, idx) => {
+          {allArrows.map((arrow, idx) => {
             const p1 = squareToCoords(arrow.from, flipped);
             const p2 = squareToCoords(arrow.to, flipped);
             const dx = p2.x - p1.x;

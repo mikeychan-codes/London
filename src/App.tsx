@@ -10,6 +10,8 @@ import {
   Menu,
   Moon,
   Palette,
+  Pause,
+  Play,
   RotateCcw,
   Sun,
   Volume2,
@@ -29,9 +31,11 @@ import {
   ChessBoard,
 } from './components/ChessBoard';
 import { EvalBar } from './components/EvalBar';
+import { PlayerStrip } from './components/PlayerStrip';
 import { MasteryMap, RepertoireSidebar } from './components/RepertoireSidebar';
 import { AppMode, CoachPanel, DrillStats } from './components/CoachPanel';
 import { EngineState, StockfishEngine } from './utils/stockfish';
+import { classifyMove, getCapturedMaterial, getMasteryRank, MoveQuality } from './utils/coaching';
 import { sound } from './utils/sound';
 
 const MASTERY_STORAGE_KEY = 'london-academy-mastery-v1';
@@ -92,14 +96,18 @@ export default function App() {
   const [themeId, setThemeId] = useState<BoardThemeId>(loadBoardTheme);
   const [showThemeMenu, setShowThemeMenu] = useState<boolean>(false);
   const [catalogOpen, setCatalogOpen] = useState<boolean>(false);
+  const [autoPlaying, setAutoPlaying] = useState<boolean>(false);
 
+  // Drill & Gauntlet state
   const [drillStats, setDrillStats] = useState<DrillStats>(INITIAL_DRILL_STATS);
+  const [gauntletMode, setGauntletMode] = useState<boolean>(false);
   const [hintLevel, setHintLevel] = useState<0 | 1 | 2>(0);
   const [feedback, setFeedback] = useState<{ type: 'correct' | 'wrong'; square: string } | null>(
     null
   );
   const [mastery, setMastery] = useState<MasteryMap>(loadMastery);
 
+  // Stockfish & Move Quality Grading
   const engineRef = useRef<StockfishEngine | null>(null);
   const [engineEnabled, setEngineEnabled] = useState<boolean>(true);
   const [engineState, setEngineState] = useState<EngineState>({
@@ -109,6 +117,17 @@ export default function App() {
   });
   const [botElo, setBotElo] = useState<number>(1500);
   const [botThinking, setBotThinking] = useState<boolean>(false);
+
+  // Pending move grade reference (captures eval before move in Explorer)
+  const pendingGradeRef = useRef<{
+    prevWhiteCp: number;
+    engineBestUci?: string;
+    playedUci: string;
+    toSquare: string;
+    mover: 'w' | 'b';
+    targetFen: string;
+  } | null>(null);
+  const [moveBadge, setMoveBadge] = useState<{ square: string; quality: MoveQuality } | null>(null);
 
   const book = useMemo(() => getPositionBook(), []);
 
@@ -174,6 +193,14 @@ export default function App() {
     };
   }, [mode, selectedVariation, currentPly, customHistory, customPly]);
 
+  const material = useMemo(() => getCapturedMaterial(fen), [fen]);
+
+  const masteredCount = useMemo(
+    () => VARIATIONS.filter((v) => (mastery[v.id]?.bestAccuracy ?? 0) >= 85).length,
+    [mastery]
+  );
+  const rank = useMemo(() => getMasteryRank(masteredCount, VARIATIONS.length), [masteredCount]);
+
   const gameStatusText = useMemo(() => {
     if (mode !== 'play') return null;
     if (chess.isCheckmate()) {
@@ -188,6 +215,7 @@ export default function App() {
     return null;
   }, [mode, chess]);
 
+  // Run Stockfish on FEN change
   useEffect(() => {
     const sf = engineRef.current;
     if (!sf) return;
@@ -203,6 +231,27 @@ export default function App() {
 
     return () => window.clearTimeout(timer);
   }, [fen, engineEnabled, mode]);
+
+  // Compute live Move Quality badge once Stockfish evaluates the new position (depth >= 9)
+  useEffect(() => {
+    const pending = pendingGradeRef.current;
+    if (!pending || mode !== 'explorer') return;
+    if (pending.targetFen !== fen) return;
+    const top = engineState.lines[0];
+    if (!top || top.depth < 9) return;
+
+    const nextWhiteCp =
+      top.mate !== null ? (top.mate > 0 ? 1000 : -1000) : top.scoreCp ?? 0;
+    const quality = classifyMove(
+      pending.prevWhiteCp,
+      nextWhiteCp,
+      pending.mover,
+      pending.playedUci,
+      pending.engineBestUci
+    );
+    setMoveBadge({ square: pending.toSquare, quality });
+    pendingGradeRef.current = null;
+  }, [engineState, fen, mode]);
 
   const bookMoves = useMemo(() => {
     return book.get(normalizeFen(fen)) ?? [];
@@ -220,6 +269,31 @@ export default function App() {
       setFeedback((prev) => (prev?.square === square && prev?.type === type ? null : prev));
     }, 550);
   }, []);
+
+  // Auto-Play Walkthrough Timer in Learn Mode
+  useEffect(() => {
+    if (!autoPlaying || mode !== 'learn') return;
+    if (currentPly >= selectedVariation.moves.length) {
+      setAutoPlaying(false);
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      const nextSan = selectedVariation.moves[currentPly]?.san;
+      if (nextSan) {
+        const c = new Chess(fen);
+        const m = c.move(nextSan);
+        if (m) playMoveSound(Boolean(m.captured), c.inCheck());
+      }
+      setCurrentPly((p) => {
+        const next = p + 1;
+        if (next >= selectedVariation.moves.length) setAutoPlaying(false);
+        return next;
+      });
+    }, 1350);
+
+    return () => window.clearTimeout(timer);
+  }, [autoPlaying, mode, currentPly, selectedVariation, fen]);
 
   const completeDrill = useCallback(() => {
     sound.complete();
@@ -246,6 +320,7 @@ export default function App() {
     });
   }, [selectedVariation.id]);
 
+  // Auto-play Black in Drill mode
   useEffect(() => {
     if (mode !== 'drill' || drillStats.completed) return;
     if (currentPly >= selectedVariation.moves.length) return;
@@ -273,6 +348,7 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [mode, currentPly, selectedVariation, fen, drillStats.completed, completeDrill]);
 
+  // Auto-play Stockfish in Play mode
   useEffect(() => {
     if (mode !== 'play') return;
     if (chess.isGameOver()) return;
@@ -312,7 +388,9 @@ export default function App() {
 
   const handleBoardMove = useCallback(
     (from: string, to: string, promotion?: string): boolean => {
+      setAutoPlaying(false);
       const c = new Chess(fen);
+      const mover = c.turn();
       const move = c.move({ from, to, promotion: promotion ?? 'q' });
       if (!move) return false;
 
@@ -324,6 +402,17 @@ export default function App() {
         if (move.san === expected.san) {
           sound.correct();
           flashSquare('correct', to);
+          setMoveBadge({
+            square: to,
+            quality: {
+              grade: 'best',
+              symbol: '★',
+              label: 'Book move',
+              color: '#24a148',
+              cpLoss: 0,
+              summary: expected.comment,
+            },
+          });
           const nextPly = currentPly + 1;
           setCurrentPly(nextPly);
           setHintLevel(0);
@@ -357,10 +446,23 @@ export default function App() {
         if (expected && move.san === expected.san) {
           playMoveSound(Boolean(move.captured), c.inCheck());
           flashSquare('correct', to);
+          setMoveBadge(null);
           setCurrentPly(currentPly + 1);
           return true;
         }
+        // Exploring a sideline: switch smoothly to Explorer and grade with Stockfish!
         playMoveSound(Boolean(move.captured), c.inCheck());
+        const top = engineState.lines[0];
+        const prevCp = top?.mate != null ? (top.mate > 0 ? 1000 : -1000) : top?.scoreCp ?? 0;
+        pendingGradeRef.current = {
+          prevWhiteCp: prevCp,
+          engineBestUci: top?.pvUci[0],
+          playedUci: `${from}${to}${promotion ?? ''}`,
+          toSquare: to,
+          mover,
+          targetFen: c.fen(),
+        };
+        setMoveBadge(null);
         const base = selectedVariation.moves.slice(0, currentPly).map((m) => m.san);
         setCustomHistory([...base, move.san]);
         setCustomPly(base.length + 1);
@@ -373,6 +475,20 @@ export default function App() {
           return false;
         }
         playMoveSound(Boolean(move.captured), c.inCheck());
+
+        if (mode === 'explorer' && engineEnabled) {
+          const top = engineState.lines[0];
+          const prevCp = top?.mate != null ? (top.mate > 0 ? 1000 : -1000) : top?.scoreCp ?? 0;
+          pendingGradeRef.current = {
+            prevWhiteCp: prevCp,
+            engineBestUci: top?.pvUci[0],
+            playedUci: `${from}${to}${promotion ?? ''}`,
+            toSquare: to,
+            mover,
+            targetFen: c.fen(),
+          };
+        }
+        setMoveBadge(null);
         setCustomHistory((prev) => [...prev.slice(0, customPly), move.san]);
         setCustomPly((prev) => prev + 1);
         return true;
@@ -388,6 +504,8 @@ export default function App() {
       currentPly,
       flashSquare,
       completeDrill,
+      engineState.lines,
+      engineEnabled,
       botThinking,
       chess,
       customPly,
@@ -412,8 +530,21 @@ export default function App() {
     [handleBoardMove]
   );
 
+  const pickRandomGauntletVariation = useCallback(
+    (excludeId: string): Variation => {
+      const unmastered = VARIATIONS.filter(
+        (v) => v.id !== excludeId && (mastery[v.id]?.bestAccuracy ?? 0) < 85
+      );
+      const pool = unmastered.length > 0 ? unmastered : VARIATIONS.filter((v) => v.id !== excludeId);
+      return pool[Math.floor(Math.random() * pool.length)] ?? VARIATIONS[0];
+    },
+    [mastery]
+  );
+
   const handleSelectVariation = useCallback(
     (v: Variation) => {
+      setAutoPlaying(false);
+      setMoveBadge(null);
       setSelectedVariation(v);
       setCurrentPly(0);
       setDrillStats(INITIAL_DRILL_STATS);
@@ -428,8 +559,10 @@ export default function App() {
 
   const handleSwitchMode = useCallback(
     (nextMode: AppMode) => {
+      setAutoPlaying(false);
       setHintLevel(0);
       setBotThinking(false);
+      setMoveBadge(null);
       if (nextMode === 'drill') {
         setCurrentPly(0);
         setDrillStats(INITIAL_DRILL_STATS);
@@ -446,26 +579,55 @@ export default function App() {
     [mode, selectedVariation, currentPly, customHistory, customPly]
   );
 
+  const handleToggleGauntlet = useCallback(
+    (enabled: boolean) => {
+      setGauntletMode(enabled);
+      setMoveBadge(null);
+      setCurrentPly(0);
+      setDrillStats(INITIAL_DRILL_STATS);
+      setHintLevel(0);
+      if (enabled) {
+        setSelectedVariation(pickRandomGauntletVariation(selectedVariation.id));
+      }
+    },
+    [pickRandomGauntletVariation, selectedVariation.id]
+  );
+
   const handleStartRandomDrill = useCallback(() => {
-    const unmastered = VARIATIONS.filter((v) => (mastery[v.id]?.bestAccuracy ?? 0) < 85);
-    const pool = unmastered.length > 0 ? unmastered : VARIATIONS;
-    const next = pool.find((v) => v.id !== selectedVariation.id) ?? pool[0];
+    setAutoPlaying(false);
+    setMoveBadge(null);
+    const next = pickRandomGauntletVariation(selectedVariation.id);
     setSelectedVariation(next);
     setCurrentPly(0);
     setDrillStats(INITIAL_DRILL_STATS);
     setHintLevel(0);
     setMode('drill');
     setCatalogOpen(false);
-  }, [mastery, selectedVariation.id]);
+  }, [pickRandomGauntletVariation, selectedVariation.id]);
 
   const handleNextVariation = useCallback(() => {
-    const idx = VARIATIONS.findIndex((v) => v.id === selectedVariation.id);
-    const next = VARIATIONS[(idx + 1) % VARIATIONS.length];
-    setSelectedVariation(next);
+    setAutoPlaying(false);
+    setMoveBadge(null);
+    if (gauntletMode) {
+      setSelectedVariation(pickRandomGauntletVariation(selectedVariation.id));
+    } else {
+      const idx = VARIATIONS.findIndex((v) => v.id === selectedVariation.id);
+      setSelectedVariation(VARIATIONS[(idx + 1) % VARIATIONS.length]);
+    }
     setCurrentPly(0);
     setDrillStats(INITIAL_DRILL_STATS);
     setHintLevel(0);
-  }, [selectedVariation.id]);
+  }, [gauntletMode, pickRandomGauntletVariation, selectedVariation.id]);
+
+  const handleUndoPlay = useCallback(() => {
+    if (mode !== 'play' || botThinking || customPly === 0) return;
+    // Undo back to White's turn (usually 2 plies if Black already replied, else 1)
+    const stepsBack = chess.turn() === 'w' && customPly >= 2 ? 2 : 1;
+    const nextPly = Math.max(0, customPly - stepsBack);
+    setCustomHistory((prev) => prev.slice(0, nextPly));
+    setCustomPly(nextPly);
+    setMoveBadge(null);
+  }, [mode, botThinking, customPly, chess]);
 
   const handleRequestHint = useCallback(() => {
     if (mode !== 'drill' || drillStats.completed) return;
@@ -489,15 +651,25 @@ export default function App() {
 
   const jumpToPly = useCallback(
     (ply: number) => {
+      setAutoPlaying(false);
+      setMoveBadge(null);
       const clamped = Math.max(0, Math.min(maxPly, ply));
       if (mode === 'learn' || mode === 'drill') {
+        if (clamped > currentPly && clamped === currentPly + 1) {
+          const nextSan = selectedVariation.moves[currentPly]?.san;
+          if (nextSan) {
+            const c = new Chess(fen);
+            const m = c.move(nextSan);
+            if (m) playMoveSound(Boolean(m.captured), c.inCheck());
+          }
+        }
         setCurrentPly(clamped);
         setHintLevel(0);
       } else {
         setCustomPly(clamped);
       }
     },
-    [maxPly, mode]
+    [maxPly, mode, currentPly, selectedVariation.moves, fen]
   );
 
   useEffect(() => {
@@ -514,11 +686,14 @@ export default function App() {
         jumpToPly(maxPly);
       } else if (e.key === 'f' || e.key === 'F') {
         setFlipped((f) => !f);
+      } else if ((e.key === 'p' || e.key === 'P') && mode === 'learn') {
+        setAutoPlaying((a) => !a);
       } else if ((e.key === 'h' || e.key === 'H') && mode === 'drill') {
         handleRequestHint();
       } else if (e.key === 'Escape') {
         setCatalogOpen(false);
         setShowThemeMenu(false);
+        setAutoPlaying(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -562,7 +737,6 @@ export default function App() {
       }
     }
 
-    // Only show dashed Stockfish arrow in Explorer (keeps Learn mode super clean and uncluttered!)
     if (
       engineEnabled &&
       mode === 'explorer' &&
@@ -595,12 +769,33 @@ export default function App() {
     { id: 'play', label: 'Play Stockfish', shortLabel: 'Play SF' },
   ];
 
+  const topPlayerColor: 'w' | 'b' = flipped ? 'w' : 'b';
+  const bottomPlayerColor: 'w' | 'b' = flipped ? 'b' : 'w';
+
+  const getPlayerLabel = (color: 'w' | 'b') => {
+    if (color === 'w') {
+      return { name: 'White · You', subtitle: 'London System' };
+    }
+    if (mode === 'play') {
+      return {
+        name: 'Stockfish 17.1',
+        subtitle: botElo >= 3000 ? 'Max strength' : `${botElo} ELO`,
+      };
+    }
+    return {
+      name: 'Black · Opponent',
+      subtitle: mode === 'drill' && gauntletMode && currentPly < 6 ? 'Mystery defense' : selectedVariation.eco,
+    };
+  };
+
+  const topInfo = getPlayerLabel(topPlayerColor);
+  const bottomInfo = getPlayerLabel(bottomPlayerColor);
+
   return (
     <div className="flex min-h-screen flex-col bg-[var(--cds-background)] text-[var(--cds-text-primary)]">
       {/* IBM Carbon Dark Masthead: #161616, exact 48px height */}
       <header className="sticky top-0 z-30 border-b border-[#393939] bg-[#161616] text-[#ffffff]">
         <div className="mx-auto flex h-12 max-w-[1280px] items-stretch justify-between">
-          {/* Left: Catalog Drawer Trigger + Brand + Desktop Mode Tabs */}
           <div className="flex items-stretch">
             <button
               onClick={() => setCatalogOpen(true)}
@@ -640,7 +835,6 @@ export default function App() {
             </nav>
           </div>
 
-          {/* Right: 48px Carbon Utility Controls */}
           <div className="flex items-stretch">
             <div className="relative flex">
               <button
@@ -714,7 +908,6 @@ export default function App() {
           </div>
         </div>
 
-        {/* Mobile Mode Tabs */}
         <div className="grid grid-cols-4 border-t border-[#393939] bg-[#161616] md:hidden">
           {MODE_TABS.map((tab) => {
             const active = mode === tab.id;
@@ -735,12 +928,12 @@ export default function App() {
         </div>
       </header>
 
-      {/* Spacious, Breathable 2-Column Studio (Zero Bulk!) */}
+      {/* Spacious 2-Column Studio */}
       <main className="mx-auto grid w-full max-w-[1220px] flex-1 grid-cols-1 gap-6 px-4 py-4 sm:px-6 sm:py-6 lg:grid-cols-[minmax(0,580px)_minmax(340px,1fr)] lg:items-start lg:gap-10 lg:px-8 lg:py-8">
-        {/* Left: Board + Eval Bar + Clean Playback Strip */}
+        {/* Left: Player Strips + Board + Eval Bar + Transport */}
         <section className="mx-auto w-full max-w-[560px] lg:max-w-none">
           {/* Mobile Horizontal Eval Bar */}
-          <div className="mb-2 lg:hidden">
+          <div className="mb-1.5 lg:hidden">
             <EvalBar
               topLine={topEngineLine}
               flipped={flipped}
@@ -750,7 +943,7 @@ export default function App() {
           </div>
 
           <div className="flex items-stretch gap-2">
-            <div className="hidden lg:block">
+            <div className="hidden lg:block lg:py-8">
               <EvalBar
                 topLine={topEngineLine}
                 flipped={flipped}
@@ -760,6 +953,19 @@ export default function App() {
             </div>
 
             <div className="flex-1">
+              <PlayerStrip
+                name={topInfo.name}
+                subtitle={topInfo.subtitle}
+                color={topPlayerColor}
+                isTurn={chess.turn() === topPlayerColor && !chess.isGameOver()}
+                capturedPieces={
+                  topPlayerColor === 'w' ? material.whiteCaptured : material.blackCaptured
+                }
+                materialAdvantage={
+                  topPlayerColor === 'w' ? material.whiteAdvantage : -material.whiteAdvantage
+                }
+              />
+
               <ChessBoard
                 fen={fen}
                 flipped={flipped}
@@ -767,16 +973,30 @@ export default function App() {
                 interactive={mode !== 'play' || (!botThinking && !chess.isGameOver())}
                 allowedColor={mode === 'drill' || mode === 'play' ? 'w' : 'both'}
                 lastMove={lastMove}
+                moveBadge={moveBadge}
                 arrows={boardArrows}
                 hintSquare={hintSquare}
                 feedback={feedback}
                 onMove={handleBoardMove}
               />
+
+              <PlayerStrip
+                name={bottomInfo.name}
+                subtitle={bottomInfo.subtitle}
+                color={bottomPlayerColor}
+                isTurn={chess.turn() === bottomPlayerColor && !chess.isGameOver()}
+                capturedPieces={
+                  bottomPlayerColor === 'w' ? material.whiteCaptured : material.blackCaptured
+                }
+                materialAdvantage={
+                  bottomPlayerColor === 'w' ? material.whiteAdvantage : -material.whiteAdvantage
+                }
+              />
             </div>
           </div>
 
-          {/* Minimalist 40px Carbon Playback Strip */}
-          <div className="mt-2 flex items-stretch justify-between border border-[var(--cds-border-subtle)] bg-[var(--cds-layer-01)]">
+          {/* Minimalist 40px Carbon Transport Bar */}
+          <div className="mt-1 flex items-stretch justify-between border border-[var(--cds-border-subtle)] bg-[var(--cds-layer-01)]">
             <div className="flex items-stretch divide-x divide-[var(--cds-border-subtle)]">
               <button
                 onClick={() => jumpToPly(0)}
@@ -790,15 +1010,37 @@ export default function App() {
                 onClick={() => jumpToPly(activePly - 1)}
                 disabled={activePly === 0 || mode === 'play'}
                 title="Previous move (←)"
-                className="flex h-10 w-12 items-center justify-center text-[var(--cds-text-primary)] transition hover:bg-[var(--cds-layer-hover-01)] disabled:text-[var(--cds-text-disabled)] disabled:hover:bg-transparent"
+                className="flex h-10 w-11 items-center justify-center text-[var(--cds-text-primary)] transition hover:bg-[var(--cds-layer-hover-01)] disabled:text-[var(--cds-text-disabled)] disabled:hover:bg-transparent"
               >
                 <ChevronLeft className="h-5 w-5" />
               </button>
+
+              {mode === 'learn' && (
+                <button
+                  onClick={() => {
+                    if (currentPly >= selectedVariation.moves.length) {
+                      setCurrentPly(0);
+                      setAutoPlaying(true);
+                    } else {
+                      setAutoPlaying((a) => !a);
+                    }
+                  }}
+                  title={autoPlaying ? 'Pause walkthrough (P)' : 'Auto-play walkthrough (P)'}
+                  className={`flex h-10 w-11 items-center justify-center transition ${
+                    autoPlaying
+                      ? 'bg-[#0f62fe] text-[#ffffff]'
+                      : 'text-[var(--cds-text-primary)] hover:bg-[var(--cds-layer-hover-01)]'
+                  }`}
+                >
+                  {autoPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+                </button>
+              )}
+
               <button
                 onClick={() => jumpToPly(activePly + 1)}
                 disabled={activePly >= maxPly || mode === 'drill' || mode === 'play'}
                 title="Next move (→ or Space)"
-                className="flex h-10 w-12 items-center justify-center text-[var(--cds-text-primary)] transition hover:bg-[var(--cds-layer-hover-01)] disabled:text-[var(--cds-text-disabled)] disabled:hover:bg-transparent"
+                className="flex h-10 w-11 items-center justify-center text-[var(--cds-text-primary)] transition hover:bg-[var(--cds-layer-hover-01)] disabled:text-[var(--cds-text-disabled)] disabled:hover:bg-transparent"
               >
                 <ChevronRight className="h-5 w-5" />
               </button>
@@ -825,6 +1067,8 @@ export default function App() {
 
               <button
                 onClick={() => {
+                  setAutoPlaying(false);
+                  setMoveBadge(null);
                   if (mode === 'drill') {
                     setCurrentPly(0);
                     setDrillStats(INITIAL_DRILL_STATS);
@@ -840,34 +1084,41 @@ export default function App() {
                 className="flex h-10 items-center gap-1.5 border-l border-[var(--cds-border-subtle)] px-3.5 text-[13px] text-[var(--cds-text-primary)] transition hover:bg-[var(--cds-layer-hover-01)]"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
-                <span>Reset</span>
+                <span className="hidden sm:inline">Reset</span>
               </button>
             </div>
           </div>
         </section>
 
-        {/* Right: Focused, Tabbed Coach Studio */}
+        {/* Right: Focused Tabbed Coach Studio */}
         <section className="mx-auto w-full max-w-[560px] lg:max-w-none">
           <CoachPanel
             mode={mode}
             variation={selectedVariation}
             currentPly={activePly}
             historySan={activeHistorySan}
+            fen={fen}
             bookMoves={bookMoves}
             engineEnabled={engineEnabled}
             engineState={engineState}
+            lastMoveQuality={moveBadge?.quality ?? null}
             drillStats={drillStats}
+            gauntletMode={gauntletMode}
             botElo={botElo}
             botThinking={botThinking}
+            canUndoPlay={customPly > 0}
             gameStatusText={gameStatusText}
             onToggleEngine={() => setEngineEnabled((e) => !e)}
+            onToggleGauntlet={handleToggleGauntlet}
             onJumpToPly={jumpToPly}
             onPlaySan={handlePlaySan}
             onPlayUci={handlePlayUci}
             onSetBotElo={setBotElo}
+            onUndoPlay={handleUndoPlay}
             onStartPlayFromHere={() => handleSwitchMode('play')}
             onStartDrillCurrent={() => handleSwitchMode('drill')}
             onRestartDrill={() => {
+              setMoveBadge(null);
               setCurrentPly(0);
               setDrillStats(INITIAL_DRILL_STATS);
               setHintLevel(0);
@@ -879,7 +1130,7 @@ export default function App() {
         </section>
       </main>
 
-      {/* Clean Slide-Over Variations Catalog Drawer (Works on both Desktop & Mobile) */}
+      {/* Slide-Over Variations Catalog Drawer */}
       {catalogOpen && (
         <div className="fixed inset-0 z-50 flex">
           <div
@@ -888,9 +1139,14 @@ export default function App() {
           />
           <div className="relative z-10 flex h-full w-[90vw] max-w-[380px] flex-col bg-[var(--cds-background)] shadow-[0_2px_6px_rgba(0,0,0,0.3)]">
             <div className="flex h-12 items-center justify-between bg-[#161616] px-4 text-[#ffffff]">
-              <span className="text-[14px] font-semibold tracking-[0.16px]">
-                London Variations ({VARIATIONS.length})
-              </span>
+              <div className="flex items-center gap-2">
+                <span className="text-[14px] font-semibold tracking-[0.16px]">
+                  London Variations ({VARIATIONS.length})
+                </span>
+                <span className="rounded-[24px] bg-[#0f62fe] px-2 py-0.5 text-[10px] font-normal text-[#ffffff]">
+                  {rank.title}
+                </span>
+              </div>
               <button
                 onClick={() => setCatalogOpen(false)}
                 aria-label="Close variations catalog"
