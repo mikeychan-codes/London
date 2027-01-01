@@ -1,20 +1,17 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Chess, Square } from 'chess.js';
+import { Chess } from 'chess.js';
 import {
-  BookOpen,
-  Bot,
   ChevronFirst,
   ChevronLast,
   ChevronLeft,
   ChevronRight,
-  Compass,
-  Crown,
-  Dumbbell,
   FlipVertical2,
   Lightbulb,
   Menu,
+  Moon,
   Palette,
   RotateCcw,
+  Sun,
   Volume2,
   VolumeX,
   X,
@@ -38,7 +35,10 @@ import { EngineState, StockfishEngine } from './utils/stockfish';
 import { sound } from './utils/sound';
 
 const MASTERY_STORAGE_KEY = 'london-academy-mastery-v1';
-const THEME_STORAGE_KEY = 'london-academy-board-theme-v1';
+const BOARD_THEME_STORAGE_KEY = 'london-academy-board-theme-v2';
+const CARBON_THEME_STORAGE_KEY = 'london-academy-carbon-theme-v1';
+
+type CarbonTheme = 'white' | 'g100';
 
 function loadMastery(): MasteryMap {
   try {
@@ -49,14 +49,24 @@ function loadMastery(): MasteryMap {
   }
 }
 
-function loadTheme(): BoardThemeId {
+function loadBoardTheme(): BoardThemeId {
   try {
-    const raw = localStorage.getItem(THEME_STORAGE_KEY) as BoardThemeId | null;
+    const raw = localStorage.getItem(BOARD_THEME_STORAGE_KEY) as BoardThemeId | null;
     if (raw && raw in BOARD_THEMES) return raw;
   } catch {
     // ignore
   }
-  return 'walnut';
+  return 'carbon';
+}
+
+function loadCarbonTheme(): CarbonTheme {
+  try {
+    const raw = localStorage.getItem(CARBON_THEME_STORAGE_KEY);
+    if (raw === 'white' || raw === 'g100') return raw;
+  } catch {
+    // ignore
+  }
+  return 'white';
 }
 
 const INITIAL_DRILL_STATS: DrillStats = {
@@ -73,18 +83,17 @@ export default function App() {
   const [selectedVariation, setSelectedVariation] = useState<Variation>(VARIATIONS[0]);
   const [currentPly, setCurrentPly] = useState<number>(0);
 
-  // Free move history used in Explorer & Play vs Stockfish
   const [customHistory, setCustomHistory] = useState<string[]>([]);
   const [customPly, setCustomPly] = useState<number>(0);
 
-  // UI & Preferences
+  // Carbon UI Theme (White default / Gray 100 Dark)
+  const [carbonTheme, setCarbonTheme] = useState<CarbonTheme>(loadCarbonTheme);
   const [flipped, setFlipped] = useState<boolean>(false);
   const [soundOn, setSoundOn] = useState<boolean>(true);
-  const [themeId, setThemeId] = useState<BoardThemeId>(loadTheme);
+  const [themeId, setThemeId] = useState<BoardThemeId>(loadBoardTheme);
   const [showThemeMenu, setShowThemeMenu] = useState<boolean>(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState<boolean>(false);
 
-  // Drill state
   const [drillStats, setDrillStats] = useState<DrillStats>(INITIAL_DRILL_STATS);
   const [hintLevel, setHintLevel] = useState<0 | 1 | 2>(0);
   const [feedback, setFeedback] = useState<{ type: 'correct' | 'wrong'; square: string } | null>(
@@ -92,7 +101,6 @@ export default function App() {
   );
   const [mastery, setMastery] = useState<MasteryMap>(loadMastery);
 
-  // Stockfish engine state
   const engineRef = useRef<StockfishEngine | null>(null);
   const [engineEnabled, setEngineEnabled] = useState<boolean>(true);
   const [engineState, setEngineState] = useState<EngineState>({
@@ -105,7 +113,16 @@ export default function App() {
 
   const book = useMemo(() => getPositionBook(), []);
 
-  // Initialize Stockfish 17.1 Web Worker once
+  // Apply Carbon theme token attribute to <html>
+  useEffect(() => {
+    document.documentElement.setAttribute('data-carbon-theme', carbonTheme);
+    try {
+      localStorage.setItem(CARBON_THEME_STORAGE_KEY, carbonTheme);
+    } catch {
+      // ignore
+    }
+  }, [carbonTheme]);
+
   useEffect(() => {
     const sf = new StockfishEngine();
     engineRef.current = sf;
@@ -117,12 +134,10 @@ export default function App() {
     };
   }, []);
 
-  // Sync sound engine preference
   useEffect(() => {
     sound.enabled = soundOn;
   }, [soundOn]);
 
-  // Persist mastery & board theme
   useEffect(() => {
     try {
       localStorage.setItem(MASTERY_STORAGE_KEY, JSON.stringify(mastery));
@@ -133,13 +148,12 @@ export default function App() {
 
   useEffect(() => {
     try {
-      localStorage.setItem(THEME_STORAGE_KEY, themeId);
+      localStorage.setItem(BOARD_THEME_STORAGE_KEY, themeId);
     } catch {
       // ignore
     }
   }, [themeId]);
 
-  // Compute current Chess state, FEN, and lastMove from active mode & ply
   const { chess, fen, lastMove, activeHistorySan } = useMemo(() => {
     const c = new Chess();
     const movesList =
@@ -162,13 +176,12 @@ export default function App() {
     };
   }, [mode, selectedVariation, currentPly, customHistory, customPly]);
 
-  // Game status in Play mode
   const gameStatusText = useMemo(() => {
     if (mode !== 'play') return null;
     if (chess.isCheckmate()) {
       return chess.turn() === 'b'
-        ? 'Checkmate! You defeated Stockfish with the London System!'
-        : 'Checkmate — Stockfish won this round. Try again!';
+        ? 'Checkmate — you defeated Stockfish with the London System.'
+        : 'Checkmate — Stockfish won this game.';
     }
     if (chess.isStalemate()) return 'Draw by stalemate.';
     if (chess.isThreefoldRepetition()) return 'Draw by threefold repetition.';
@@ -177,7 +190,6 @@ export default function App() {
     return null;
   }, [mode, chess]);
 
-  // Trigger Stockfish analysis on FEN change (in Learn, Explorer, or when enabled in Drill)
   useEffect(() => {
     const sf = engineRef.current;
     if (!sf) return;
@@ -194,19 +206,16 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [fen, engineEnabled, mode]);
 
-  // Book moves for Explorer mode
   const bookMoves = useMemo(() => {
     return book.get(normalizeFen(fen)) ?? [];
   }, [book, fen]);
 
-  // Helper to play move sound
   const playMoveSound = (captured: boolean, isCheck: boolean) => {
     if (isCheck) sound.check();
     else if (captured) sound.capture();
     else sound.move();
   };
 
-  // Flash visual feedback on a square briefly
   const flashSquare = useCallback((type: 'correct' | 'wrong', square: string) => {
     setFeedback({ type, square });
     window.setTimeout(() => {
@@ -214,12 +223,35 @@ export default function App() {
     }, 550);
   }, []);
 
-  // Auto-play Black's response in Drill mode
+  const completeDrill = useCallback(() => {
+    sound.complete();
+    setDrillStats((prev) => {
+      const total = prev.correct + prev.mistakes;
+      const acc = total > 0 ? Math.round((prev.correct / total) * 100) : 100;
+      setMastery((mPrev) => {
+        const existing = mPrev[selectedVariation.id];
+        return {
+          ...mPrev,
+          [selectedVariation.id]: {
+            completedCount: (existing?.completedCount ?? 0) + 1,
+            bestAccuracy: Math.max(existing?.bestAccuracy ?? 0, acc),
+            lastPracticed: Date.now(),
+          },
+        };
+      });
+      return {
+        ...prev,
+        completed: true,
+        lastMessage: 'Variation mastered.',
+        lastMessageType: 'correct',
+      };
+    });
+  }, [selectedVariation.id]);
+
   useEffect(() => {
     if (mode !== 'drill' || drillStats.completed) return;
     if (currentPly >= selectedVariation.moves.length) return;
 
-    // Odd ply means it's Black's turn (0 = White move 1, 1 = Black move 1, etc.)
     const isBlackTurn = currentPly % 2 === 1;
     if (!isBlackTurn) return;
 
@@ -241,34 +273,8 @@ export default function App() {
     }, 420);
 
     return () => window.clearTimeout(timer);
-  }, [mode, currentPly, selectedVariation, fen, drillStats.completed]);
+  }, [mode, currentPly, selectedVariation, fen, drillStats.completed, completeDrill]);
 
-  const completeDrill = useCallback(() => {
-    sound.complete();
-    setDrillStats((prev) => {
-      const total = prev.correct + prev.mistakes;
-      const acc = total > 0 ? Math.round((prev.correct / total) * 100) : 100;
-      setMastery((mPrev) => {
-        const existing = mPrev[selectedVariation.id];
-        return {
-          ...mPrev,
-          [selectedVariation.id]: {
-            completedCount: (existing?.completedCount ?? 0) + 1,
-            bestAccuracy: Math.max(existing?.bestAccuracy ?? 0, acc),
-            lastPracticed: Date.now(),
-          },
-        };
-      });
-      return {
-        ...prev,
-        completed: true,
-        lastMessage: 'Variation mastered!',
-        lastMessageType: 'correct',
-      };
-    });
-  }, [selectedVariation.id]);
-
-  // Auto-play Stockfish's move as Black in Play mode
   useEffect(() => {
     if (mode !== 'play') return;
     if (chess.isGameOver()) return;
@@ -306,7 +312,6 @@ export default function App() {
     };
   }, [mode, fen, chess, botElo, customPly]);
 
-  // Handle user board move
   const handleBoardMove = useCallback(
     (from: string, to: string, promotion?: string): boolean => {
       const c = new Chess(fen);
@@ -328,7 +333,7 @@ export default function App() {
             ...prev,
             correct: prev.correct + 1,
             streak: prev.streak + 1,
-            lastMessage: `Spot on! ${move.san} is the exact London move.`,
+            lastMessage: `Correct — ${move.san} is the exact London move.`,
             lastMessageType: 'correct',
           }));
           if (nextPly >= selectedVariation.moves.length) {
@@ -342,7 +347,7 @@ export default function App() {
             ...prev,
             mistakes: prev.mistakes + 1,
             streak: 0,
-            lastMessage: `${move.san} isn't the London repertoire move here. Try again or tap Show Hint!`,
+            lastMessage: `${move.san} is not the repertoire move here. Try again or use Show hint.`,
             lastMessageType: 'wrong',
           }));
           return false;
@@ -357,7 +362,6 @@ export default function App() {
           setCurrentPly(currentPly + 1);
           return true;
         }
-        // If user plays a different move in Learn mode, smoothly transition into Explorer mode!
         playMoveSound(Boolean(move.captured), c.inCheck());
         const base = selectedVariation.moves.slice(0, currentPly).map((m) => m.san);
         setCustomHistory([...base, move.san]);
@@ -410,16 +414,19 @@ export default function App() {
     [handleBoardMove]
   );
 
-  const handleSelectVariation = useCallback((v: Variation) => {
-    setSelectedVariation(v);
-    setCurrentPly(0);
-    setDrillStats(INITIAL_DRILL_STATS);
-    setHintLevel(0);
-    setMobileDrawerOpen(false);
-    if (mode === 'explorer' || mode === 'play') {
-      setMode('learn');
-    }
-  }, [mode]);
+  const handleSelectVariation = useCallback(
+    (v: Variation) => {
+      setSelectedVariation(v);
+      setCurrentPly(0);
+      setDrillStats(INITIAL_DRILL_STATS);
+      setHintLevel(0);
+      setMobileDrawerOpen(false);
+      if (mode === 'explorer' || mode === 'play') {
+        setMode('learn');
+      }
+    },
+    [mode]
+  );
 
   const handleSwitchMode = useCallback(
     (nextMode: AppMode) => {
@@ -429,7 +436,6 @@ export default function App() {
         setCurrentPly(0);
         setDrillStats(INITIAL_DRILL_STATS);
       } else if (nextMode === 'explorer' || nextMode === 'play') {
-        // Carry over current position smoothly!
         const currentMoves =
           mode === 'learn' || mode === 'drill'
             ? selectedVariation.moves.slice(0, currentPly).map((m) => m.san)
@@ -473,8 +479,8 @@ export default function App() {
       ...prev,
       lastMessage:
         nextLevel === 1
-          ? `Hint: Look at the highlighted piece on the board!`
-          : `Solution: Play ${expected.san} (${expected.keyIdea ?? 'repertoire move'}).`,
+          ? 'Hint: Inspect the highlighted piece on the board.'
+          : `Solution: Play ${expected.san}${expected.keyIdea ? ` (${expected.keyIdea})` : ''}.`,
       lastMessageType: 'hint',
     }));
   }, [mode, drillStats.completed, selectedVariation, currentPly, hintLevel]);
@@ -496,7 +502,6 @@ export default function App() {
     [maxPly, mode]
   );
 
-  // Keyboard shortcuts for desktop/laptop users
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
@@ -518,12 +523,10 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [activePly, maxPly, mode, jumpToPly, handleRequestHint]);
 
-  // Compute board arrows & hint square
   const { boardArrows, hintSquare } = useMemo(() => {
     const arrows: BoardArrow[] = [];
     let hSq: string | null = null;
 
-    // 1. Learn mode: show variation commentary arrows + subtle green arrow for next move
     if (mode === 'learn') {
       const prevMove = currentPly > 0 ? selectedVariation.moves[currentPly - 1] : null;
       if (prevMove?.arrows) {
@@ -541,7 +544,6 @@ export default function App() {
       }
     }
 
-    // 2. Drill mode hints
     if (mode === 'drill' && hintLevel > 0 && !drillStats.completed) {
       const expected = selectedVariation.moves[currentPly];
       if (expected) {
@@ -556,7 +558,6 @@ export default function App() {
       }
     }
 
-    // 3. Stockfish top move arrow (Explorer & Learn when enabled)
     if (
       engineEnabled &&
       (mode === 'explorer' || mode === 'learn') &&
@@ -572,75 +573,84 @@ export default function App() {
     }
 
     return { boardArrows: arrows, hintSquare: hSq };
-  }, [mode, currentPly, selectedVariation, fen, hintLevel, drillStats.completed, engineEnabled, engineState.lines]);
+  }, [
+    mode,
+    currentPly,
+    selectedVariation,
+    fen,
+    hintLevel,
+    drillStats.completed,
+    engineEnabled,
+    engineState.lines,
+  ]);
 
   const topEngineLine = engineState.lines[0];
 
-  const MODE_TABS: { id: AppMode; label: string; shortLabel: string; icon: React.ReactNode }[] = [
-    { id: 'learn', label: 'Learn Lines', shortLabel: 'Learn', icon: <BookOpen className="h-3.5 w-3.5" /> },
-    { id: 'drill', label: 'Drill Moves', shortLabel: 'Drill', icon: <Dumbbell className="h-3.5 w-3.5" /> },
-    { id: 'explorer', label: 'Explorer', shortLabel: 'Explore', icon: <Compass className="h-3.5 w-3.5" /> },
-    { id: 'play', label: 'Play Stockfish', shortLabel: 'Play SF', icon: <Bot className="h-3.5 w-3.5" /> },
+  const MODE_TABS: { id: AppMode; label: string; shortLabel: string }[] = [
+    { id: 'learn', label: 'Learn lines', shortLabel: 'Learn' },
+    { id: 'drill', label: 'Drill moves', shortLabel: 'Drill' },
+    { id: 'explorer', label: 'Explorer', shortLabel: 'Explore' },
+    { id: 'play', label: 'Play Stockfish', shortLabel: 'Play SF' },
   ];
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#0c0f14] text-slate-100">
-      {/* Top Studio Navbar */}
-      <header className="sticky top-0 z-30 border-b border-slate-800/90 bg-[#0e1219]/95 backdrop-blur-md">
-        <div className="mx-auto flex h-14 max-w-[1600px] items-center justify-between gap-3 px-3 sm:px-5">
-          {/* Left: Mobile drawer trigger + Brand */}
-          <div className="flex items-center gap-2.5">
+    <div className="flex min-h-screen flex-col bg-[var(--cds-background)] text-[var(--cds-text-primary)]">
+      {/* IBM Carbon Dark Masthead: #161616, exact 48px height, 0px radius */}
+      <header className="sticky top-0 z-30 border-b border-[#393939] bg-[#161616] text-[#ffffff]">
+        <div className="mx-auto flex h-12 max-w-[1584px] items-stretch justify-between">
+          {/* Left: Mobile drawer trigger + Carbon Brand Lockup + Desktop Nav Links */}
+          <div className="flex items-stretch">
             <button
               onClick={() => setMobileDrawerOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-800 lg:hidden"
+              aria-label="Open variations menu"
+              className="flex h-12 w-12 items-center justify-center text-[#f4f4f4] transition hover:bg-[#262626] lg:hidden"
             >
-              <Menu className="h-4 w-4 text-amber-400" />
-              <span>Lines</span>
+              <Menu className="h-5 w-5" />
             </button>
 
-            <div className="flex items-center gap-2.5">
-              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-amber-400 to-amber-600 text-slate-950 shadow-md shadow-amber-500/20">
-                <Crown className="h-4.5 w-4.5" />
-              </div>
-              <div className="leading-tight">
-                <h1 className="font-serif-display text-base font-bold tracking-tight text-white sm:text-lg">
-                  London System
-                </h1>
-                <p className="hidden text-[10px] font-medium uppercase tracking-widest text-amber-400/90 sm:block">
-                  Academy · Stockfish 17.1
-                </p>
-              </div>
+            <div className="flex items-center gap-2 whitespace-nowrap border-r border-[#393939] px-3 sm:px-4">
+              <span className="hidden text-[14px] font-normal tracking-[0.16px] text-[#c6c6c6] sm:inline">
+                Chess
+              </span>
+              <span className="text-[14px] font-semibold tracking-[0.16px] text-[#ffffff]">
+                London System
+              </span>
+              <span className="hidden cds-mono text-[11px] text-[#78a9ff] sm:inline">
+                SF 17.1
+              </span>
             </div>
+
+            {/* Carbon Horizontal Navigation Links */}
+            <nav className="hidden items-stretch md:flex">
+              {MODE_TABS.map((tab) => {
+                const active = mode === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    onClick={() => handleSwitchMode(tab.id)}
+                    className={`relative flex h-12 items-center px-4 text-[14px] tracking-[0.16px] transition ${
+                      active
+                        ? 'font-semibold text-[#ffffff] after:absolute after:bottom-0 after:left-0 after:right-0 after:h-[2px] after:bg-[#0f62fe]'
+                        : 'font-normal text-[#c6c6c6] hover:bg-[#262626] hover:text-[#ffffff]'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </nav>
           </div>
 
-          {/* Center: Mode Switcher (Desktop) */}
-          <nav className="hidden items-center gap-1 rounded-xl border border-slate-800/90 bg-slate-900/90 p-1 md:flex">
-            {MODE_TABS.map((tab) => (
-              <button
-                key={tab.id}
-                onClick={() => handleSwitchMode(tab.id)}
-                className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                  mode === tab.id
-                    ? 'bg-amber-400 text-slate-950 shadow-sm'
-                    : 'text-slate-400 hover:text-slate-100'
-                }`}
-              >
-                {tab.icon}
-                <span>{tab.label}</span>
-              </button>
-            ))}
-          </nav>
-
-          {/* Right: Utility Controls */}
-          <div className="flex items-center gap-1.5">
-            {/* Board Theme Selector */}
-            <div className="relative">
+          {/* Right: 48px Carbon Utility Actions */}
+          <div className="flex items-stretch">
+            {/* Board Theme Dropdown */}
+            <div className="relative flex">
               <button
                 onClick={() => setShowThemeMenu((s) => !s)}
                 title="Board theme"
-                className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-800 bg-slate-900 text-slate-300 transition hover:border-slate-700 hover:text-white"
+                className="flex h-12 w-12 items-center justify-center text-[#f4f4f4] transition hover:bg-[#262626]"
               >
-                <Palette className="h-4 w-4" />
+                <Palette className="h-4.5 w-4.5" />
               </button>
               {showThemeMenu && (
                 <>
@@ -648,9 +658,9 @@ export default function App() {
                     className="fixed inset-0 z-40"
                     onClick={() => setShowThemeMenu(false)}
                   />
-                  <div className="absolute right-0 top-10 z-50 w-44 rounded-xl border border-slate-700 bg-[#151b26] p-1.5 shadow-2xl">
-                    <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                      Board Theme
+                  <div className="absolute right-0 top-12 z-50 w-52 border border-[var(--cds-border-subtle)] bg-[var(--cds-background)] shadow-[0_2px_6px_rgba(0,0,0,0.3)]">
+                    <div className="border-b border-[var(--cds-border-subtle)] bg-[var(--cds-layer-01)] px-4 py-2 cds-caption uppercase text-[var(--cds-text-secondary)]">
+                      Board theme
                     </div>
                     {(Object.keys(BOARD_THEMES) as BoardThemeId[]).map((id) => {
                       const t = BOARD_THEMES[id];
@@ -661,13 +671,13 @@ export default function App() {
                             setThemeId(id);
                             setShowThemeMenu(false);
                           }}
-                          className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs transition ${
+                          className={`flex h-10 w-full items-center gap-3 px-4 text-[14px] tracking-[0.16px] transition ${
                             themeId === id
-                              ? 'bg-amber-500/20 font-semibold text-amber-200'
-                              : 'text-slate-300 hover:bg-slate-800'
+                              ? 'bg-[var(--cds-layer-01)] font-semibold text-[var(--cds-link-primary)] border-l-[3px] border-l-[#0f62fe] pl-[13px]'
+                              : 'text-[var(--cds-text-primary)] hover:bg-[var(--cds-layer-hover-01)]'
                           }`}
                         >
-                          <span className="flex h-4 w-4 overflow-hidden rounded-sm border border-slate-600">
+                          <span className="flex h-4 w-4 border border-[var(--cds-border-strong)]">
                             <span className="h-full w-1/2" style={{ background: t.light }} />
                             <span className="h-full w-1/2" style={{ background: t.dark }} />
                           </span>
@@ -680,49 +690,58 @@ export default function App() {
               )}
             </div>
 
+            {/* White / Gray 100 Carbon Theme Toggle */}
+            <button
+              onClick={() => setCarbonTheme((t) => (t === 'white' ? 'g100' : 'white'))}
+              title={carbonTheme === 'white' ? 'Switch to Carbon Gray 100 (Dark)' : 'Switch to Carbon White (Light)'}
+              className="flex h-12 w-12 items-center justify-center text-[#f4f4f4] transition hover:bg-[#262626]"
+            >
+              {carbonTheme === 'white' ? <Moon className="h-4.5 w-4.5" /> : <Sun className="h-4.5 w-4.5" />}
+            </button>
+
             <button
               onClick={() => setSoundOn((s) => !s)}
               title={soundOn ? 'Mute sounds' : 'Enable sounds'}
-              className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-800 bg-slate-900 text-slate-300 transition hover:border-slate-700 hover:text-white"
+              className="flex h-12 w-12 items-center justify-center text-[#f4f4f4] transition hover:bg-[#262626]"
             >
-              {soundOn ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4 text-slate-500" />}
+              {soundOn ? <Volume2 className="h-4.5 w-4.5" /> : <VolumeX className="h-4.5 w-4.5 text-[#8d8d8d]" />}
             </button>
 
             <button
               onClick={() => setFlipped((f) => !f)}
               title="Flip board (F)"
-              className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-800 bg-slate-900 text-slate-300 transition hover:border-slate-700 hover:text-white"
+              className="flex h-12 w-12 items-center justify-center text-[#f4f4f4] transition hover:bg-[#262626]"
             >
-              <FlipVertical2 className="h-4 w-4" />
+              <FlipVertical2 className="h-4.5 w-4.5" />
             </button>
           </div>
         </div>
 
-        {/* Mobile Mode Switcher */}
-        <div className="border-t border-slate-800/70 px-3 py-1.5 md:hidden">
-          <div className="grid grid-cols-4 gap-1 rounded-xl bg-slate-900/90 p-1">
-            {MODE_TABS.map((tab) => (
+        {/* Mobile Mode Tabs (Carbon flat bottom-border tabs) */}
+        <div className="grid grid-cols-4 border-t border-[#393939] bg-[#161616] md:hidden">
+          {MODE_TABS.map((tab) => {
+            const active = mode === tab.id;
+            return (
               <button
                 key={tab.id}
                 onClick={() => handleSwitchMode(tab.id)}
-                className={`flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-semibold transition ${
-                  mode === tab.id
-                    ? 'bg-amber-400 text-slate-950'
-                    : 'text-slate-400 hover:text-slate-200'
+                className={`relative h-10 text-[13px] tracking-[0.16px] transition ${
+                  active
+                    ? 'font-semibold text-[#ffffff] after:absolute after:bottom-0 after:left-0 after:right-0 after:h-[2px] after:bg-[#0f62fe]'
+                    : 'font-normal text-[#c6c6c6] hover:text-[#ffffff]'
                 }`}
               >
-                {tab.icon}
-                <span>{tab.shortLabel}</span>
+                {tab.shortLabel}
               </button>
-            ))}
-          </div>
+            );
+          })}
         </div>
       </header>
 
-      {/* Main Responsive Workspace */}
-      <main className="mx-auto flex w-full max-w-[1600px] flex-1 flex-col lg:grid lg:grid-cols-[290px_minmax(0,1fr)_370px] xl:grid-cols-[310px_minmax(0,1fr)_400px]">
+      {/* Carbon 2x Grid Workspace (Max 1584px) */}
+      <main className="mx-auto flex w-full max-w-[1584px] flex-1 flex-col lg:grid lg:grid-cols-[304px_minmax(0,1fr)_384px] xl:grid-cols-[320px_minmax(0,1fr)_416px]">
         {/* Left Sidebar (Desktop) */}
-        <aside className="hidden border-r border-slate-800/80 lg:block lg:h-[calc(100vh-3.5rem)] lg:sticky lg:top-14">
+        <aside className="hidden border-r border-[var(--cds-border-subtle)] lg:sticky lg:top-12 lg:block lg:h-[calc(100vh-3rem)]">
           <RepertoireSidebar
             selectedVariationId={selectedVariation.id}
             mastery={mastery}
@@ -732,10 +751,10 @@ export default function App() {
         </aside>
 
         {/* Center Board Stage */}
-        <section className="flex flex-col items-center justify-start px-3 py-3 sm:px-5 sm:py-4 lg:justify-center lg:px-6">
-          <div className="w-full max-w-[540px] lg:max-w-[580px] xl:max-w-[620px]">
+        <section className="flex flex-col items-center justify-start bg-[var(--cds-background)] p-4 sm:p-6 lg:justify-center lg:p-8">
+          <div className="w-full max-w-[544px] lg:max-w-[576px] xl:max-w-[608px]">
             {/* Mobile Horizontal Eval Bar */}
-            <div className="mb-2.5 lg:hidden">
+            <div className="mb-2 lg:hidden">
               <EvalBar
                 topLine={topEngineLine}
                 flipped={flipped}
@@ -745,7 +764,7 @@ export default function App() {
             </div>
 
             {/* Board + Desktop Vertical Eval Bar */}
-            <div className="flex items-stretch gap-2.5">
+            <div className="flex items-stretch gap-2">
               <div className="hidden lg:block">
                 <EvalBar
                   topLine={topEngineLine}
@@ -771,14 +790,14 @@ export default function App() {
               </div>
             </div>
 
-            {/* Compact Playback & Board Control Bar */}
-            <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-slate-800/90 bg-[#131822] px-2.5 py-2 shadow-md">
-              <div className="flex items-center gap-1">
+            {/* Carbon Flat Control Toolbar (40px height, 0px radius, Layer 01) */}
+            <div className="mt-2 flex items-stretch justify-between border border-[var(--cds-border-subtle)] bg-[var(--cds-layer-01)]">
+              <div className="flex items-stretch divide-x divide-[var(--cds-border-subtle)]">
                 <button
                   onClick={() => jumpToPly(0)}
                   disabled={activePly === 0 || mode === 'play'}
                   title="Start position (Home)"
-                  className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-300 transition hover:bg-slate-800 disabled:opacity-30"
+                  className="flex h-10 w-10 items-center justify-center text-[var(--cds-text-primary)] transition hover:bg-[var(--cds-layer-hover-01)] disabled:text-[var(--cds-text-disabled)] disabled:hover:bg-transparent"
                 >
                   <ChevronFirst className="h-4 w-4" />
                 </button>
@@ -786,33 +805,33 @@ export default function App() {
                   onClick={() => jumpToPly(activePly - 1)}
                   disabled={activePly === 0 || mode === 'play'}
                   title="Previous move (Left Arrow)"
-                  className="flex h-8 w-9 items-center justify-center rounded-lg bg-slate-800/70 text-slate-200 transition hover:bg-slate-700 disabled:opacity-30"
+                  className="flex h-10 w-12 items-center justify-center text-[var(--cds-text-primary)] transition hover:bg-[var(--cds-layer-hover-01)] disabled:text-[var(--cds-text-disabled)] disabled:hover:bg-transparent"
                 >
-                  <ChevronLeft className="h-4.5 w-4.5" />
+                  <ChevronLeft className="h-5 w-5" />
                 </button>
                 <button
                   onClick={() => jumpToPly(activePly + 1)}
                   disabled={activePly >= maxPly || mode === 'drill' || mode === 'play'}
                   title="Next move (Right Arrow)"
-                  className="flex h-8 w-9 items-center justify-center rounded-lg bg-slate-800/70 text-slate-200 transition hover:bg-slate-700 disabled:opacity-30"
+                  className="flex h-10 w-12 items-center justify-center text-[var(--cds-text-primary)] transition hover:bg-[var(--cds-layer-hover-01)] disabled:text-[var(--cds-text-disabled)] disabled:hover:bg-transparent"
                 >
-                  <ChevronRight className="h-4.5 w-4.5" />
+                  <ChevronRight className="h-5 w-5" />
                 </button>
                 <button
                   onClick={() => jumpToPly(maxPly)}
                   disabled={activePly >= maxPly || mode === 'drill' || mode === 'play'}
                   title="End of line (End)"
-                  className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-300 transition hover:bg-slate-800 disabled:opacity-30"
+                  className="flex h-10 w-10 items-center justify-center text-[var(--cds-text-primary)] transition hover:bg-[var(--cds-layer-hover-01)] disabled:text-[var(--cds-text-disabled)] disabled:hover:bg-transparent"
                 >
                   <ChevronLast className="h-4 w-4" />
                 </button>
               </div>
 
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-stretch">
                 {mode === 'drill' && !drillStats.completed && (
                   <button
                     onClick={handleRequestHint}
-                    className="inline-flex items-center gap-1 rounded-lg border border-amber-500/35 bg-amber-500/12 px-2.5 py-1.5 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/22"
+                    className="flex h-10 items-center gap-1.5 bg-[#0f62fe] px-3.5 text-[13px] text-[#ffffff] transition hover:bg-[#0353e9]"
                   >
                     <Lightbulb className="h-3.5 w-3.5" />
                     <span>Hint</span>
@@ -833,7 +852,7 @@ export default function App() {
                     }
                   }}
                   title="Reset board"
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-700/80 bg-slate-800/70 px-2.5 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-700"
+                  className="flex h-10 items-center gap-1.5 border-l border-[var(--cds-border-subtle)] px-3.5 text-[13px] text-[var(--cds-text-primary)] transition hover:bg-[var(--cds-layer-hover-01)]"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
                   <span className="hidden sm:inline">Reset</span>
@@ -844,7 +863,7 @@ export default function App() {
         </section>
 
         {/* Right Coach & Stockfish Panel */}
-        <aside className="border-t border-slate-800/80 px-3 pb-6 pt-2 sm:px-5 lg:h-[calc(100vh-3.5rem)] lg:sticky lg:top-14 lg:border-l lg:border-t-0 lg:p-4">
+        <aside className="border-t border-[var(--cds-border-subtle)] bg-[var(--cds-background)] p-4 lg:sticky lg:top-12 lg:h-[calc(100vh-3rem)] lg:border-l lg:border-t-0">
           <CoachPanel
             mode={mode}
             variation={selectedVariation}
@@ -874,24 +893,22 @@ export default function App() {
         </aside>
       </main>
 
-      {/* Mobile Repertoire Slide-Over Drawer */}
+      {/* Mobile Repertoire Slide-Over Panel (Carbon Overlay) */}
       {mobileDrawerOpen && (
         <div className="fixed inset-0 z-50 flex lg:hidden">
           <div
-            className="fixed inset-0 bg-slate-950/75 backdrop-blur-xs"
+            className="fixed inset-0 bg-[#161616]/60"
             onClick={() => setMobileDrawerOpen(false)}
           />
-          <div className="relative z-10 flex h-full w-[86vw] max-w-sm flex-col border-r border-slate-800 bg-[#11151d] shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-800 px-4 py-3">
-              <div className="flex items-center gap-2">
-                <Crown className="h-4 w-4 text-amber-400" />
-                <span className="font-serif-display text-base font-bold text-white">
-                  London Variations ({VARIATIONS.length})
-                </span>
-              </div>
+          <div className="relative z-10 flex h-full w-[86vw] max-w-sm flex-col bg-[var(--cds-background)] shadow-[0_2px_6px_rgba(0,0,0,0.3)]">
+            <div className="flex h-12 items-center justify-between bg-[#161616] px-4 text-[#ffffff]">
+              <span className="text-[14px] font-semibold tracking-[0.16px]">
+                London Variations ({VARIATIONS.length})
+              </span>
               <button
                 onClick={() => setMobileDrawerOpen(false)}
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+                aria-label="Close variations menu"
+                className="flex h-12 w-12 -mr-4 items-center justify-center text-[#f4f4f4] hover:bg-[#262626]"
               >
                 <X className="h-5 w-5" />
               </button>
